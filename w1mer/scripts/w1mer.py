@@ -15,6 +15,8 @@ Commands:
   show <task>             show a task's committed diff (base..end) / a file
   status                  show current batch state + completeness
   new <type> [args]       create an entry (auto-increments the id)
+  adopt <type> <path>     adopt a hand-written doc into a type's series
+  doctor                  check archive/install health (read-only)
   set <type> <id> --state <state>   update an entry's state
   list [--type <type>]    list entries (task default: todo+issue; --all /
                                     --todo/--done/--issue/--reviewed to filter)
@@ -205,7 +207,11 @@ def next_id(tdef, parent=None, domain=None, existing=()):
     existing  → iterable of existing ids, for {seq:N} auto-increment
     """
     pattern = tdef.get("id", "")
-    if parent is not None:
+    # `{roadmap}` is a derived id: only patterns that actually contain it may
+    # consume `--parent`. A sequence type (detail/perf/bug) must ignore
+    # `--parent` and fall through to `{seq:N}`; otherwise the placeholder would
+    # be returned literally and every later call collides on that string.
+    if parent is not None and "{roadmap}" in pattern:
         return pattern.replace("{roadmap}", str(parent).replace(".", "_"))
     if domain is not None:
         pattern = pattern.replace("{domain}", domain)
@@ -213,14 +219,18 @@ def next_id(tdef, parent=None, domain=None, existing=()):
     if m:
         width = int(m.group(1))
         prefix = pattern[: m.start()]
+        suffix = pattern[m.end():]
+        # Only ids that match this type's canonical shape may occupy a
+        # sequence number. Legacy hand-written names (dotted task ids,
+        # unexpanded `{seq:02}`, free-form files) are not canonical ids.
+        rx = re.compile(rf"^{re.escape(prefix)}(\d+){re.escape(suffix)}$")
         nums = []
         for e in existing:
-            if str(e).startswith(prefix):
-                num = re.search(r"(\d+)$", str(e))
-                if num:
-                    nums.append(int(num.group(1)))
+            hit = rx.match(str(e))
+            if hit:
+                nums.append(int(hit.group(1)))
         n = max(nums) + 1 if nums else 1
-        return prefix + str(n).zfill(width)
+        return prefix + str(n).zfill(width) + suffix
     return pattern
 
 
@@ -272,6 +282,33 @@ def missing_roles(entry):
     """Expected roles for a task entry that have not joined (derived, not stored)."""
     expected = EXPECTED_ROLES.get(entry.get("type", "main"), [])
     return [r for r in expected if not entry.get("roles", {}).get(r, {}).get("joined")]
+
+
+def annotate_delivery(entry):
+    """Record how a main batch was actually delivered.
+
+    A main batch may legitimately finish through recovery: the implementer
+    drops out, a fixer completes the work, and the batch closes. That is not
+    an error, but the ledger must say so. Returns a warning string when the
+    batch is incomplete or fixer-delivered; never blocks.
+    """
+    if entry.get("type", "main") != "main":
+        return None
+    joined = entry.get("roles", {})
+    fixer = joined.get("fixer", {}).get("joined")
+    missing = missing_roles(entry)
+    if fixer and missing:
+        entry["delivered_by"] = "fixer"
+        entry["missing_roles"] = missing
+        return f"main batch delivered by fixer (missing roles: {', '.join(missing)})"
+    if fixer:
+        entry["also_joined"] = "fixer"
+        return None
+    if missing:
+        entry["delivered_by"] = "incomplete"
+        return f"main batch closed INCOMPLETE (missing roles: {', '.join(missing)})"
+    return None
+
 
 
 def state_path(cwd):
@@ -373,12 +410,13 @@ def cmd_init(cwd):
 
 
 def pick_bin_dir():
-    """First writable dir on PATH, preferring ~/.local/bin (POSIX only)."""
-    home_local = Path.home() / ".local" / "bin"
-    if os.name != "nt" and home_local in [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]:
-        return home_local
-    for p in os.environ.get("PATH", "").split(os.pathsep):
-        d = Path(p)
+    """First writable dir on PATH, preferring ~/.local/bin, then ~/.opencode/bin."""
+    path_dirs = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if os.name != "nt":
+        for candidate in (Path.home() / ".local" / "bin", Path.home() / ".opencode" / "bin"):
+            if candidate in path_dirs and candidate.is_dir() and os.access(candidate, os.W_OK):
+                return candidate
+    for d in path_dirs:
         if d.is_dir() and os.access(d, os.W_OK):
             return d
     return None
@@ -464,6 +502,7 @@ def _start_task(state, task, ttype, head, gate):
         if tasks[prev].get("end") is None:
             tasks[prev]["end"] = head
             tasks[prev]["ended"] = now_iso()
+            annotate_delivery(tasks[prev])
         if gate:
             missing = missing_roles(tasks[prev])
             if missing and not task.startswith(prev + "."):
@@ -531,8 +570,11 @@ def cmd_batch_end(cwd, args):
             return
         entry["end"] = head
         entry["ended"] = now_iso()
+        warning = annotate_delivery(entry)
         save_state(cwd, state)
     print(f"batch-end {args.task}  end={head[:7]}")
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
 
 
 def cmd_role_join(cwd, args):
@@ -546,7 +588,11 @@ def cmd_role_join(cwd, args):
         if entry is None:
             sys.exit(f"error: task {args.task} not in STATE.json (run 'batch-start' or 'ensure' first)")
         expected = EXPECTED_ROLES.get(entry.get("type", "main"), [])
-        if args.role not in expected:
+        # A main batch may be closed by a fixer after the implementer drops
+        # out. Allow that recovery role to register instead of hard-failing
+        # the resume path; batch-end records `delivered_by: fixer`.
+        recovery = entry.get("type", "main") == "main" and args.role == "fixer"
+        if args.role not in expected and not recovery:
             sys.exit(f"error: role '{args.role}' not expected for {entry['type']} batch (expected: {', '.join(expected)})")
         if entry.get("end") is not None:
             sys.exit(f"error: task {args.task} already closed (end set); late join is a protocol violation")
@@ -624,6 +670,14 @@ def cmd_status(cwd, args):
         info = entry.get("roles", {}).get(r, {})
         mark = "ok     " if info.get("joined") else "MISSING"
         print(f"  role {r:<12} {mark}  {info.get('at') or ''}")
+    extra = [r for r, i in entry.get("roles", {}).items()
+             if r not in expected and i.get("joined")]
+    for r in extra:
+        print(f"  role {r:<12} recovery  {entry['roles'][r].get('at') or ''}")
+    if entry.get("delivered_by"):
+        print(f"  delivered_by: {entry['delivered_by']}"
+              + (f"  (missing: {', '.join(entry.get('missing_roles', []))})"
+                 if entry.get("missing_roles") else ""))
     missing = missing_roles(entry)
     if entry.get("end") is None:
         print("  status: IN PROGRESS (end not set)")
@@ -667,9 +721,17 @@ def cmd_new(cwd, cfg, args):
         sys.exit(f"error: state '{state}' not in {states}")
     existing = set(files) | set(tdef.get("static", []))
     nid = next_id(tdef, parent=args.parent, domain=args.domain, existing=existing)
+    if "{" in nid:
+        sys.exit(f"error: id template {tdef.get('id')!r} did not resolve to an id "
+                 f"(resolved: {nid!r})")
     if nid in files:
         sys.exit(f"error: id {nid} already exists")
     meta = {"id": nid, "title": args.title or f"{args.type} {nid}", "state": state}
+    if args.parent:
+        # Keep the link even for sequence types (detail/perf), where the id is
+        # not derived from the parent: it fills the `task` index column and
+        # makes the document traceable back to its roadmap task.
+        meta["task"] = str(args.parent)
     if args.domain:
         meta["domain"] = args.domain
     # build file name
@@ -682,6 +744,69 @@ def cmd_new(cwd, cfg, args):
     write_frontmatter(path, meta, body)
     rel = path.resolve().relative_to(Path(cwd).resolve())
     print(f"created {rel}  (id={nid})")
+
+
+def cmd_adopt(cwd, cfg, args):
+    """Adopt a hand-written document into a type's canonical series.
+
+    Assigns the next sequence id, moves/renames the file into the type
+    directory, normalizes its frontmatter, and rebuilds the INDEX files.
+    Non-canonical names in the source directory never block the seq scan.
+    """
+    tdef = get_type(cfg, args.type)
+    if args.type == "task":
+        sys.exit("error: adopt does not apply to task rows (use 'new task')")
+    src = Path(args.path).expanduser()
+    if not src.is_absolute():
+        src = (Path(cwd) / src).resolve()
+    if not src.is_file():
+        sys.exit(f"error: not a file: {src}")
+    root = (Path(cwd) / PLANNING_DIR).resolve()
+    if root not in src.parents:
+        sys.exit(f"error: {src} is outside {PLANNING_DIR}/; refusing to move it")
+    files = collect_files(tdef, cfg)
+    existing = set(files) | set(tdef.get("static", []))
+    nid = next_id(tdef, domain=args.domain, existing=existing)
+    if "{" in nid:
+        sys.exit(f"error: id template {tdef.get('id')!r} did not resolve (resolved: {nid!r})")
+    meta, body = read_frontmatter(src)
+    heading = re.search(r"^#\s+(.+)$", body, re.M)
+    title = args.title or meta.get("title") or (heading.group(1).strip() if heading else src.stem)
+    state = args.state or meta.get("state") or (tdef.get("states") or ["active"])[0]
+    states = tdef.get("states", [])
+    if states and state not in states:
+        sys.exit(f"error: state '{state}' not in {states}")
+    meta["id"] = nid
+    meta["title"] = title
+    meta["state"] = state
+    if args.task:
+        meta["task"] = str(args.task)
+    if args.domain:
+        meta["domain"] = args.domain
+    slug = args.slug or slugify(title)
+    fname = tdef["file"].replace("{id}", nid).replace("{slug}", slug)
+    dst = Path(cwd) / PLANNING_DIR / tdef["dir"] / fname
+    rel_src = src.relative_to(Path(cwd).resolve())
+    rel_dst = dst.relative_to(Path(cwd).resolve())
+    if src == dst:
+        if args.dry_run:
+            print(f"would normalize {rel_src} in place  (id={nid})")
+            return
+        write_frontmatter(dst, meta, body)
+        print(f"adopted {rel_src} in place  (id={nid})")
+    else:
+        if dst.exists():
+            sys.exit(f"error: destination already exists: {rel_dst}")
+        if args.dry_run:
+            print(f"would adopt {rel_src} -> {rel_dst}  (id={nid})")
+            return
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        write_frontmatter(dst, meta, body)
+        src.unlink()
+        print(f"adopted {rel_src} -> {rel_dst}  (id={nid})")
+    if not args.no_build:
+        cmd_build(cwd, cfg)
+
 
 
 def add_roadmap_task(cwd, args):
@@ -1060,6 +1185,106 @@ def list_roadmap_tasks(cwd, shown):
         print(f"  {star:<2} {nid:<8} {status:<10} defer={defer:<2} {title}")
 
 
+def cmd_doctor(cwd, cfg):
+    """Check archive/install health without modifying anything.
+
+    Errors are structural (corrupt schema/STATE, duplicate or unresolved ids);
+    warnings are legacy drift (hand-written docs outside the series, stale
+    agent copies). Exit code 1 only when errors exist.
+    """
+    root = Path(cwd) / PLANNING_DIR
+    errors, warns = [], []
+
+    for tname, tdef in cfg.get("types", {}).items():
+        if tname == "task":
+            if not (root / "ROADMAP.md").exists():
+                errors.append("task: .w1mer/ROADMAP.md missing")
+            continue
+        d = root / tdef["dir"]
+        if not d.is_dir():
+            warns.append(f"{tname}: directory {tdef['dir']}/ missing (no entries yet)")
+            continue
+        seen = {}
+        no_id = []
+        for p in sorted(d.glob("*.md")):
+            if p.name in ("INDEX.md", "CHANGES.md") or p.name.startswith("."):
+                continue
+            meta, _ = read_frontmatter(p)
+            nid = meta.get("id")
+            if not nid:
+                no_id.append(p.name)
+            elif "{" in nid:
+                errors.append(f"{tname}: unresolved id template {nid!r} in {p.name}")
+            elif nid in seen:
+                errors.append(f"{tname}: duplicate id {nid} ({seen[nid]} vs {p.name})")
+            else:
+                seen[nid] = p.name
+        if no_id:
+            shown = ", ".join(no_id[:3]) + (f", ... (+{len(no_id) - 3})" if len(no_id) > 3 else "")
+            warns.append(f"{tname}: {len(no_id)} file(s) without frontmatter id are not indexed: {shown}")
+        for sd in sorted(p for p in d.iterdir() if p.is_dir()):
+            n = len(list(sd.glob("*.md")))
+            if n:
+                warns.append(f"{tname}: {sd.name}/ holds {n} unindexed file(s); "
+                             f"adopt individually with 'w1mer adopt {tname} <path>'")
+
+    sp = state_path(cwd)
+    if sp.exists():
+        try:
+            state = json.loads(sp.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as e:
+            errors.append(f"STATE.json unreadable: {e}")
+        else:
+            cur = state.get("current")
+            if cur:
+                entry = state.get("tasks", {}).get(cur)
+                if entry is None:
+                    errors.append(f"STATE.json: current={cur} has no task record")
+                else:
+                    missing = missing_roles(entry)
+                    if entry.get("end") is None and missing:
+                        warns.append(f"current batch {cur} is missing roles: {', '.join(missing)}")
+                    if entry.get("delivered_by") == "incomplete":
+                        warns.append(f"task {cur} was closed incomplete: "
+                                     f"{', '.join(entry.get('missing_roles', []))}")
+
+    for host, spec in HOSTS.items():
+        dest = spec["dest"]
+        if not dest.is_dir():
+            continue
+        src = spec["agents"]
+        for f in sorted(src.glob("*")):
+            if f.suffix not in (".md", ".toml"):
+                continue
+            installed = dest / f.name
+            if not installed.exists():
+                warns.append(f"{host}: agent {f.name} not installed in {dest}")
+            elif installed.read_bytes() != f.read_bytes():
+                warns.append(f"{host}: agent {f.name} differs from skill source "
+                             f"(re-run 'w1mer install --host {host}')")
+
+    found = shutil.which("w1mer")
+    if found is None:
+        warns.append("w1mer CLI is not on PATH")
+    else:
+        want = (SKILL_ROOT / "scripts" / "w1mer.py").resolve()
+        try:
+            got = Path(found).resolve()
+        except OSError:
+            got = None
+        if got != want:
+            warns.append(f"w1mer on PATH resolves to {found}, not this skill ({want})")
+    if (Path(cwd) / "Cargo.toml").exists() and shutil.which("cargo") is None:
+        warns.append("Cargo.toml present but cargo is not on PATH (non-interactive shell?)")
+
+    for w in warns:
+        print(f"WARN  {w}")
+    for e in errors:
+        print(f"ERROR {e}")
+    print(f"doctor: {len(errors)} error(s), {len(warns)} warning(s)")
+    return 1 if errors else 0
+
+
 def cmd_build(cwd, cfg):
     root = Path(cwd) / PLANNING_DIR
     for tname, tdef in cfg.get("types", {}).items():
@@ -1214,13 +1439,26 @@ def main():
 
     p_new = sub.add_parser("new", help="create an entry")
     p_new.add_argument("type")
-    p_new.add_argument("--parent", default=None, help="derive child id from parent (e.g. 05 -> 05.1)")
+    p_new.add_argument("--parent", default=None, help="derive child id from parent for {roadmap} types (e.g. 05 -> 05.1); ignored by sequence types")
     p_new.add_argument("--title", default=None)
     p_new.add_argument("--doc", default=None, help="doc column (task rows)")
     p_new.add_argument("--slug", default=None, help="file slug (overrides auto from title)")
     p_new.add_argument("--domain", default=None, help="perf domain")
     p_new.add_argument("--state", default=None, help="initial state (default: type's first state)")
     p_new.add_argument("--section", default=None, help="task section (marker in ROADMAP.md; template: perf/bug/feature/infra/backlog)")
+
+    p_adopt = sub.add_parser("adopt", help="adopt a hand-written doc into a type's canonical series")
+    p_adopt.add_argument("type")
+    p_adopt.add_argument("path", help="existing .md file (inside .w1mer/)")
+    p_adopt.add_argument("--title", default=None, help="override the title (default: frontmatter / H1 / filename)")
+    p_adopt.add_argument("--slug", default=None, help="override the file slug")
+    p_adopt.add_argument("--task", default=None, help="link the document to a task id (frontmatter `task`)")
+    p_adopt.add_argument("--domain", default=None, help="perf domain")
+    p_adopt.add_argument("--state", default=None, help="initial state (default: existing / type's first state)")
+    p_adopt.add_argument("--dry-run", action="store_true", help="print the target id/name, change nothing")
+    p_adopt.add_argument("--no-build", action="store_true", help="do not rebuild INDEX files")
+
+    sub.add_parser("doctor", help="check archive/install health (read-only)")
 
     p_set = sub.add_parser("set", help="update an entry's state (task also accepts --effect)")
     p_set.add_argument("type")
@@ -1278,6 +1516,10 @@ def main():
     apply_defaults(args, cfg)
     if args.cmd == "new":
         cmd_new(Path.cwd(), cfg, args)
+    elif args.cmd == "adopt":
+        cmd_adopt(Path.cwd(), cfg, args)
+    elif args.cmd == "doctor":
+        sys.exit(cmd_doctor(Path.cwd(), cfg))
     elif args.cmd == "set":
         cmd_set(Path.cwd(), cfg, args)
     elif args.cmd == "list":
@@ -1295,4 +1537,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BrokenPipeError:
+        # stdout was closed early (e.g. `w1mer list | head`); exit quietly
+        # instead of printing a traceback.
+        with contextlib.suppress(OSError):
+            sys.stdout.close()
+        sys.exit(0)

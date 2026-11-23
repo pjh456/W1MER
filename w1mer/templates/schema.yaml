@@ -34,7 +34,7 @@ types:
 
   detail:
     dir: "detail"
-    id: "{seq:02}"               # 01, 02, ...
+    id: "{seq:02}"               # 01, 02, ...; --parent stores a `task:` link only
     file: "{id}_{slug}.md"
     index: [id, title, state, doc]
     states: [active, archived]
