@@ -146,10 +146,19 @@ W1MER/
     ├── references/     #   角色 / 调度 / 归档 / codebase / 映射规范
     ├── templates/      #   .w1mer/ 脚手架 + schema.yaml 注册表
     ├── scripts/        #   w1mer.py CLI（init/install/new/adopt/doctor/set/defer/re-rank/list/build/sync，批次生命周期 batch-start/batch-end/ensure/role-join/show/status）
+    ├── tests/          #   标准库回归测试（无额外依赖）
     └── hosts/          #   宿主特定的 agent 定义
         ├── opencode/   #     .opencode/agent/*.md（install → ~/.config/opencode/agents/）
         ├── claude-code/    #   .claude/agents/*.md
         └── codex/      #     .codex/agents/*.toml（install → ~/.codex/agents/）
+```
+
+## 开发
+
+CLI 带一套只用标准库的回归测试（序列 id、`adopt`、恢复账目、`doctor`）：
+
+```sh
+cd w1mer && python3 -m unittest discover -s tests -v
 ```
 
 ## 状态

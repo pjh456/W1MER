@@ -225,10 +225,20 @@ W1MER/
     ├── scripts/        #   w1mer.py CLI (init/install/new/adopt/doctor/set/defer/re-rank/
     │                   #   list/build/sync, batch lifecycle batch-start/batch-end/
     │                   #   ensure/role-join/show/status)
+    ├── tests/          #   stdlib regression tests (no extra dependencies)
     └── hosts/          #   host-specific agent definitions
         ├── opencode/   #     .opencode/agent/*.md (install → ~/.config/opencode/agents/)
         ├── claude-code/    #   .claude/agents/*.md
         └── codex/      #     .codex/agents/*.toml (install → ~/.codex/agents/)
+```
+
+## Development
+
+The CLI has a stdlib-only regression suite (sequence ids, `adopt`, recovery
+bookkeeping, `doctor`):
+
+```sh
+cd w1mer && python3 -m unittest discover -s tests -v
 ```
 
 ## Status

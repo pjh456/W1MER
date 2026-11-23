@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Regression tests for the w1mer CLI (stdlib only).
+
+Run from the skill package root:
+
+    python3 -m unittest discover -s tests -v
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "scripts" / "w1mer.py"
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.run_cli("init")
+        self.git("init", "-q")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "test")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_cli(self, *args, check=True):
+        out = subprocess.run(
+            [sys.executable, str(CLI), *args],
+            cwd=self.dir, capture_output=True, text=True,
+        )
+        if check and out.returncode != 0:
+            self.fail(f"w1mer {' '.join(args)} failed:\n{out.stdout}\n{out.stderr}")
+        return out
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.dir, check=True, capture_output=True)
+
+    def state(self):
+        return json.loads((self.dir / ".w1mer" / "STATE.json").read_text())
+
+    def test_sequence_id_ignores_parent_and_legacy_names(self):
+        """A `{seq:N}` type must never turn `--parent` into a literal id."""
+        detail = self.dir / ".w1mer" / "detail"
+        detail.mkdir(parents=True, exist_ok=True)
+        # The old buggy CLI left a file whose frontmatter id was the raw
+        # template. It must not block (or be counted by) the sequence scan.
+        (detail / "{seq:02}_legacy.md").write_text(
+            "---\nid: {seq:02}\ntitle: legacy\nstate: active\n---\n# legacy\n"
+        )
+        self.run_cli("new", "detail", "--parent", "231.14", "--title", "测试A")
+        self.run_cli("new", "detail", "--parent", "231.14", "--title", "测试B")
+        self.assertTrue((detail / "01_测试a.md").exists())
+        self.assertTrue((detail / "02_测试b.md").exists())
+        self.run_cli("build")
+        index = (detail / "INDEX.md").read_text()
+        self.assertIn("| 01 | 测试A |", index)
+        self.assertIn("| 02 | 测试B |", index)
+
+    def test_parent_is_recorded_as_task_link(self):
+        self.run_cli("new", "task", "--section", "perf", "--title", "父任务")
+        self.run_cli("new", "detail", "--parent", "01", "--title", "计划")
+        text = (self.dir / ".w1mer" / "detail" / "01_计划.md").read_text()
+        self.assertIn("task: 01", text)
+        self.run_cli("new", "review", "--parent", "01", "--title", "复核")
+        text = (self.dir / ".w1mer" / "review" / "R_01.md").read_text()
+        self.assertIn("task: 01", text)
+
+    def test_adopt_legacy_document(self):
+        legacy = self.dir / ".w1mer" / "detail" / "explore" / "231_14_card.md"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("# 231.14 设计定稿\n\ncontent\n")
+        out = self.run_cli("adopt", "detail", str(legacy), "--task", "231.14")
+        self.assertIn("id=01", out.stdout)
+        self.assertFalse(legacy.exists())
+        adopted = self.dir / ".w1mer" / "detail" / "01_231_14_设计定稿.md"
+        self.assertTrue(adopted.exists())
+        text = adopted.read_text()
+        self.assertIn("id: 01", text)
+        self.assertIn("task: 231.14", text)
+        self.assertIn("| 01 |", (self.dir / ".w1mer" / "detail" / "INDEX.md").read_text())
+
+    def test_adopt_dry_run_changes_nothing(self):
+        legacy = self.dir / ".w1mer" / "detail" / "card.md"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text("# card\n")
+        out = self.run_cli("adopt", "detail", str(legacy), "--dry-run")
+        self.assertIn("would adopt", out.stdout)
+        self.assertTrue(legacy.exists())
+        self.assertFalse((self.dir / ".w1mer" / "detail" / "01_card.md").exists())
+
+    def test_fixer_can_recover_a_main_batch(self):
+        self.run_cli("batch-start", "01", "--type", "main")
+        self.run_cli("role-join", "01", "explorer")
+        self.run_cli("role-join", "01", "fixer")
+        out = self.run_cli("batch-end", "01")
+        self.assertIn("warning:", out.stderr)
+        entry = self.state()["tasks"]["01"]
+        self.assertEqual(entry["delivered_by"], "fixer")
+        self.assertIn("implementer", entry["missing_roles"])
+        self.assertTrue(entry["roles"]["fixer"]["joined"])
+
+    def test_doctor_reports_legacy_drift_without_failing(self):
+        detail = self.dir / ".w1mer" / "detail"
+        detail.mkdir(parents=True, exist_ok=True)
+        (detail / "a.md").write_text("---\nid: 01\ntitle: a\nstate: active\n---\n")
+        (detail / "b.md").write_text("---\nid: 01\ntitle: b\nstate: active\n---\n")
+        out = self.run_cli("doctor", check=False)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("duplicate id 01", out.stdout)
+        self.assertIn("0 error(s)", out.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
