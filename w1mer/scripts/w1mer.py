@@ -1214,7 +1214,8 @@ def cmd_doctor(cwd, cfg):
             if not nid:
                 no_id.append(p.name)
             elif "{" in nid:
-                errors.append(f"{tname}: unresolved id template {nid!r} in {p.name}")
+                warns.append(f"{tname}: unresolved id template {nid!r} in {p.name} "
+                             f"(adopt it: w1mer adopt {tname} {p.relative_to(cwd)})")
             elif nid in seen:
                 warns.append(f"{tname}: duplicate id {nid} ({seen[nid]} vs {p.name}); "
                              f"only one can be indexed")
