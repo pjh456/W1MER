@@ -1,6 +1,7 @@
 # STACK — Toolchain & Environment
 
-> Stable layer, first in fixed read order. Edit rarely.
+> Stable layer. Read on demand: toolchain, build, test and CI tasks.
+> Edit rarely.
 
 - Toolchain: _(fill in)_
 - Build: _(fill in)_

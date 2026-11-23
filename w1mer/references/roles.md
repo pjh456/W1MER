@@ -7,10 +7,48 @@ contract; host adapters (`hosts/`) map them to the host's agent mechanism.
 
 | Role | Duty | Permission | Output |
 |------|------|-----------|--------|
-| **Reviewer** | Re-review the task completed last batch, based on **git-committed** code | read-only: code, git history, tests **not run** | review doc |
-| **Implementer** | Complete the current task; compile & commit | read + write + commit | code + commit + results |
-| **Explorer** | Investigate the next task, write a plan | read-only | plan doc |
-| **Fixer** | Fix review issues / finish half-done work (sub-batch only) | read + write + commit | code + commit + updated review doc |
+| **Reviewer** | Re-review the task completed last batch, based on **git-committed** code | read-only: code, git history, tests **not run**, no build tools | review doc |
+| **Implementer** | Complete the current task; compile & commit | read + write + compile + commit | code + commit + results |
+| **Explorer** | Investigate the next task, write a plan | read-only, no build tools | plan doc |
+| **Fixer** | Fix review issues / finish half-done work (sub-batch or main-batch recovery) | read + write + compile + commit | code + commit + updated review doc |
+
+## Permissions (host adapters)
+
+The host files under `hosts/` encode the contract above as an ordered
+permission list (OpenCode V2: `permissions:`, **last matching rule wins**, so
+broad rules come first and exceptions last).
+
+- **No `ask` in unattended subagents.** A subagent cannot answer a prompt; an
+  `ask` rule silently stalls the batch. Use `allow` + explicit `deny` rules.
+- **Readers** get a broad shell but deny everything that compiles or mutates:
+  build/test/format commands (`cargo build/check/test/nextest/clippy/fmt/
+  doc/expand/asm/public-api`, `make`, `cmake`, `ninja`, `rustc`, ...), git
+  writes (`commit`, `add`, `merge`, `rebase`, ...), and irreversible commands.
+  Their `edit` rules allow only `.w1mer/**` (never `STATE.json` or `.git/`).
+- **Writers** get shell + compile + commit, but deny `git push`, history
+  rewrites, `rm -rf`, `sudo`, `cargo publish/clean/install`, and direct edits
+  to `.git/**` / `.w1mer/STATE.json` (state goes through the CLI).
+- **No nested teams**: every subagent denies `subagent *`. A subagent that
+  spawns another writer breaks compile exclusivity.
+- MCP tools that build under the hood (e.g. rust-analyzer diagnostics) must be
+  denied for readers in the project's host files.
+- Permission matching is on raw command text, so it is a guard, not a sandbox:
+  a determined agent can hide a build inside a script. The prompt contract and
+  the reviewer's inspection remain the real enforcement.
+
+## Context budget (all roles)
+
+- Read `.w1mer/codebase/INDEX.md` first; if the project ships an orientation
+  map (`codebase/ARCH_MAP.md` or `ORIENT.md`), read it before anything else.
+- Overview docs (`STACK → STRUCTURE → CONVENTIONS`) are read **on demand** —
+  only when the task touches the toolchain, build profile, CI or dependency
+  direction. Module docs are read one section at a time.
+- At most 1200 lines per task, 200 lines per file, ~40 lines around a located
+  symbol. Never bulk-read module docs, test corpora, generated files,
+  lockfiles or benchmark blobs.
+- Every report ends with a `Read:` line listing the files/line ranges actually
+  read, so the orchestrator can audit context waste.
+
 
 ## Startup ritual (all roles)
 
@@ -38,29 +76,41 @@ the completeness gate.
   existing call contracts, test expectations, spec semantics. `git diff` only
   locates the change. For each change ask: *"if this were wrong, who would
   notice — can existing tests catch it?"*
+- Close the loop through the CLI: `w1mer set task <prev> --state reviewed`
+  when clean; on findings `--state issue` and register each follow-up with
+  `w1mer new task --parent <prev> --section bug --title "..."`. Never
+  hand-edit ROADMAP rows.
 
 ## Implementer
 
 - The **only writer**. Never runs concurrently with any other writing agent.
-- Self-verifies before committing: build + relevant tests + lints (e.g.
-  `cargo build` + `cargo test -p <crate>` + no new clippy warnings).
+- Self-verifies before committing with the commands declared in
+  `codebase/STACK.md` (or `AGENTS.md`). Typical Rust set:
+  `cargo build --workspace` + `cargo nextest run -p <crate>` + zero new clippy
+  warnings. Use the project's declared command, not a guessed one.
 - Commits atomically: one logical change = one commit, semantic message, no
   internal issue numbers.
-- Updates ROADMAP entry state (`[x]` + date + commit) and writes measured
-  results to the archive.
+- Updates the ROADMAP row through the CLI:
+  `w1mer set task <id> --state done --effect "..."`; full measured results go
+  to the results archive. Never hand-edit ROADMAP.md or STATE.json.
 
 ## Explorer
 
 - Read-only. Investigates the **next** task before it becomes current, so the
   next implementer can start writing immediately (investigation lead time).
-- Output: plan doc with approach, risk list, change surface, expected value —
-  written directly to the archive (the orchestrator receives only a short
-  confirmation, not the body).
+- Output: plan doc with approach, risk list, change surface, expected value,
+  verification plan and the `Read:` set — created with
+  `w1mer new detail --parent <task> --title "..."` (the CLI assigns the id and
+  canonical filename) and written directly to the archive. The orchestrator
+  receives only a short confirmation, not the body.
 
 ## Fixer
 
-- Exists only in **sub batches**, triggered by a problem. Replaces the
-  implementer for that round.
+- Normally a **sub-batch** role, triggered by a problem; replaces the
+  implementer for that round. Also the recovery role when a **main** batch's
+  implementer drops out mid-way.
+- `role-join <task> fixer` is allowed on a main batch as the recovery role;
+  `batch-end` records `delivered_by: fixer` and warns, but does not fail.
 - Fixes **only** what the review doc lists — no new development.
 - After fixing, updates the review doc state and commits. The next main-batch
   Reviewer re-reviews the fix itself (closed loop).

@@ -17,14 +17,21 @@ splits into a cheap global prefix + per-module docs.
 
 - `INDEX.md` — module registry (`module | doc | last_sync | note`); the
   `w1mer sync` tag namespace.
-- Overview docs, fixed read order, project-wide, cheap to refresh:
-  `STACK → STRUCTURE → CONVENTIONS`.
+- Optional **orientation map** (`ARCH_MAP.md` or `ORIENT.md`, ≤120 lines):
+  crate/module table, dependency edges, entry-point chains, "where to change
+  what", known co-change pairs. It is a project-generated fast path — keep a
+  script (e.g. `scripts/arch_map.py`) so it can be regenerated in seconds and
+  never hand-edited. Agents read it **before** the long overview docs.
+- Overview docs, project-wide, cheap to refresh:
+  `STACK → STRUCTURE → CONVENTIONS`. Read **on demand** — only when the task
+  touches the toolchain, build profile, CI or dependency direction.
 - One doc per module (`<module>.md`): responsibilities, key types, internal
   data flow, contracts, invariants.
 
-- The **fixed read order** of the overview docs yields a stable prompt
-  prefix that reliably hits provider context caches; module docs are read on
-  demand, only for the module touched.
+- Module docs are read **one section at a time** (`doc` indexes / heading
+  grep), never as a whole set.
+- The **fixed order** of the overview docs still gives a stable prompt
+  prefix when they are needed; the orientation map is the cheap first hop.
 - Module docs are generated **one mapper per module** (map-reduce), so a
   mapper never reads the whole codebase.
 
@@ -38,6 +45,15 @@ concerns/known debt, architecture-impact deltas.
 - Never inserted into the stable prefix — read on demand via the CLI.
 - `CHANGES.md` is the changelog where reviewers record architecture-impact
   deltas during main batches.
+
+## Read budget
+
+- ≤1200 lines per task, ≤200 lines per file, ~40 lines around a located
+  symbol.
+- Never bulk-read the module-doc set, test corpora (`tests/`, fixtures),
+  generated files, lockfiles or benchmark snapshots.
+- Locate first (`rg`, `git grep`, ctags, compiler/RA references) and read the
+  hit, not the file. Record the actual read set as a `Read:` line.
 
 ## Write throttling
 

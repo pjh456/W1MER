@@ -68,6 +68,16 @@ Explorer（探索者）：调查下一任务（只读，写方案）
 
 这一过程有效提高了主 Agent 在长线开发中的人格保持度，经测试，角色保持从约连续 7 次压缩循环提升至如今的 **理论上无限次**。
 
+### 能在无人值守下存活的权限模型
+
+子 Agent 无法回答权限询问：一条 `ask` 规则就会让批次静默卡死。因此随包提供的 host 定义只使用 `allow`/`deny`：
+
+- **读角色**（explorer / reviewer / mapper）：shell 放宽，但禁止一切编译、测试、格式化与 git 写命令；编辑权限只开放 `.w1mer/**`（禁止 `STATE.json` 与 `.git/`）。
+- **写角色**（implementer / fixer）：允许编译与提交，但禁止 `git push`、改写历史、`rm -rf`、`sudo`、`cargo publish/clean/install`，以及直接改状态文件。
+- **禁止嵌套团队**：每个子 Agent 都禁止再派生子 Agent，否则会破坏单写者的编译独占。
+
+权限匹配的是原始命令文本，属于护栏而非沙箱；真正的约束仍来自提示词契约与审查。
+
 ### 滚动层级编号
 
 任务使用无上限的滚动数字编号（`05`、`05.1`、`05.1.1`、……）。任意节点可按需追加。
@@ -99,10 +109,13 @@ W1MER 提供了一套可复用的系列文档操作方式，把这种复杂但�
 
 我认为，codebase 应该是保持整体长期不变，细节持续更新的，这样才能帮助 Agent 更好理解当前进度，而不是回头去看过时的文档，反而还需要补充更多的源码。
 
-W1MER 的 codebase 文档分两层：
+W1MER 的 codebase 文档分三层：
 
-- **稳定层**：长期存活的项目地图，设计较少变化，且根据模块进行文档拆分，避免更新时需要跨文档更新，也降低了重建时的输入与输出成本和模型上下文要求；overview 文档（`STACK → STRUCTURE → CONVENTIONS`）保持固定阅读顺序，形成稳定的 prompt 前缀以命中上下文缓存；
+- **定位快路径**：可选的、由脚本生成的 `ARCH_MAP.md` / `ORIENT.md`（≤120 行），包含模块表、依赖边、入口链路与“改哪里”。Agent 先读它，常规任务不必支付整套文档的代价；
+- **稳定层**：长期存活的项目地图，设计较少变化，且根据模块进行文档拆分，避免更新时需要跨文档更新，也降低了重建时的输入与输出成本和模型上下文要求；overview 文档（`STACK → STRUCTURE → CONVENTIONS`）保持固定顺序，但**按需读取**——只在任务涉及工具链、构建或依赖方向时读；
 - **动态层**：与稳定层完全隔离，形成一套系列文档体系，也可以用 CLI 工具快速查询。
+
+所有角色还遵守硬性**阅读预算**（单任务 ≤1200 行、单文件 ≤200 行、定位符号前后约 40 行），并在回报中用 `Read:` 行列出实际读集，便于审计上下文浪费。
 
 每个 **主批次** 中，Reviewer 还承担着观察架构变化的职责，在审查文档里总结一栏简要的架构变化摘要。
 
@@ -119,6 +132,8 @@ python3 <skill-dir>/scripts/w1mer.py install [--host opencode|claude-code|codex|
 
 `install` 会把各 host 的 agent 定义复制到对应 agent 目录（opencode → `~/.config/opencode/agents/`，claude-code → `~/.claude/agents/`，codex → `~/.codex/agents/`），并在 PATH 上安装 `w1mer` 启动器（`--link` 改为 symlink 指向 skill 脚本）。`install --list` 只显示目标位置、不改动任何东西。Windows 上启动器为转发到 skill 脚本的 `.bat`。Codex 以 TOML 读取 agent，并会自动从 `~/.agents/skills/`（USER 作用域）发现 skill 本体。
 
+安装后在项目里跑一次 `w1mer doctor`（批次边界也建议跑）：它以只读方式检查 agent 副本漂移、CLI/PATH 解析、未解析或重复的 id，以及未登记的手写文档。
+
 ## 项目布局
 
 ```
@@ -130,7 +145,7 @@ W1MER/
     ├── SKILL.md        #   skill 入口（Anthropic Agent Skills 格式）
     ├── references/     #   角色 / 调度 / 归档 / codebase / 映射规范
     ├── templates/      #   .w1mer/ 脚手架 + schema.yaml 注册表
-    ├── scripts/        #   w1mer.py CLI（init/install/new/set/defer/re-rank/list/build/sync，批次生命周期 batch-start/batch-end/ensure/role-join/show/status）
+    ├── scripts/        #   w1mer.py CLI（init/install/new/adopt/doctor/set/defer/re-rank/list/build/sync，批次生命周期 batch-start/batch-end/ensure/role-join/show/status）
     └── hosts/          #   宿主特定的 agent 定义
         ├── opencode/   #     .opencode/agent/*.md（install → ~/.config/opencode/agents/）
         ├── claude-code/    #   .claude/agents/*.md
@@ -143,6 +158,18 @@ W1MER/
 
 - [OxideJS](https://github.com/pjh456/OxideJS/): 基于 Rust 的 JavaScript 执行引擎
 - [pjh_cli](https://github.com/pjh456/pjh_cli/): 基于 C++20 的跨平台 CLI 工具集
+
+## 环境坑
+
+Agent 的工具 shell 通常是**非交互、非登录 bash**：不会读 `~/.bashrc` 或 `~/.profile`。如果终端里 `cargo`/`rustc` 正常而 Agent 里找不到，把 rustup 的 shim 暴露到系统 PATH（shim 会自行解析当前工具链，行为无损）：
+
+```sh
+for f in ~/.cargo/bin/*; do sudo ln -s "$f" /usr/local/bin/; done
+```
+
+用 `bash -c 'cargo --version && cargo nextest --version'` 验证，而不是交互式 shell。
+
+同样，harness 提供的临时目录可能归 root 所有（`drwxr-xr-x root root /tmp/opencode`）。要么 `chown` 给当前用户，要么统一改用用户可写的目录；不要让 Agent、提示词与任务书各说各话。
 
 ## 常见问题
 

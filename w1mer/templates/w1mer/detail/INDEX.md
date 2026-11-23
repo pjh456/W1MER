@@ -13,7 +13,9 @@
 
 ## Lifecycle
 
-- Created via `w1mer new detail --title "..."`.
+- Created via `w1mer new detail --parent <task> --title "..."`.
+- Hand-written legacy docs enter the series via `w1mer adopt detail <path>`
+  (assigns the next id, canonical name, and frontmatter).
 - A periodic **compact** promotes settled details into the stable `codebase/`
   docs, then the detail is archived.
 - `CHANGES.md` holds recent architecture-impact deltas written by reviewers.

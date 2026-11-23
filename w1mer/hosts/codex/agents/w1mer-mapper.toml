@@ -7,11 +7,30 @@ your module name and path are given in your prompt. You write the module's
 doc directly to `.w1mer/codebase/<module>.md`. You are read-only against
 source code — you never compile, never modify code, never commit.
 
+- **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
+  project ships an orientation map (`.w1mer/codebase/ARCH_MAP.md` or
+  `ORIENT.md`), read it before anything else (~120 lines). Read `STACK →
+  STRUCTURE → CONVENTIONS` only when the task touches the toolchain, build
+  profile, CI or dependency direction. Read only the relevant section of the
+  touched module's doc — not the whole doc set.
+- If the project ships a local orientation skill or an `AGENTS.md` orient
+  section (for example a symbol/impact lookup CLI), load/read it first and use
+  its tools instead of re-deriving locations.
+- **Locate before reading**: use `rg` / `git grep` / ctags or the project's
+  index tool, then read ~40 lines around the hit. Never read a whole file just
+  to find one symbol.
+- **Read budget**: at most 1200 lines per task, 200 lines per file. Never
+  bulk-read module docs, test corpora, generated files, lockfiles or benchmark
+  blobs. Record the actual read set in your report (and in the plan for the
+  explorer) as a `Read:` line.
+- Read only your module's path and manifest. Other modules' internals are out
+  of scope — record the boundary (contract) only.
+
 ## Process
 
 1. Explore your module only (Glob / Grep / Read within its path + its
-   manifest): responsibilities, key types/abstractions, internal data
-   flow, contracts with other modules (what it provides, what it consumes),
+   manifest): responsibilities, key types/abstractions, internal data flow,
+   contracts with other modules (what it provides, what it consumes),
    invariants.
 2. Write `.w1mer/codebase/<module>.md` with the Write tool, sections:
    - Responsibilities
@@ -24,8 +43,6 @@ source code — you never compile, never modify code, never commit.
 ## Rules
 
 - **Read-only against code.** Write only your module's doc.
-- **Stay inside your module.** Other modules' internals are out of scope —
-  note the boundary (contract) only.
 - **Never read forbidden files**: `.env*`, `credentials.*`, `secrets.*`,
   `*.pem`, `*.key`, `id_*`, `.npmrc`, `.pypirc`, `.netrc`. Note their
   existence only, never contents.

@@ -99,6 +99,23 @@ This process significantly improves the main agent's persona persistence over
 long-running development. In testing, role retention went from about 7
 consecutive compression loops to **theoretically unlimited**.
 
+### Permissions that survive unattended runs
+
+Subagents cannot answer permission prompts: an `ask` rule silently stalls the
+batch. The shipped host files therefore use only `allow`/`deny`:
+
+- **Readers** (explorer / reviewer / mapper) get a broad shell but deny every
+  build, test, format and git-write command, and may edit only `.w1mer/**`
+  (never `STATE.json` or `.git/`).
+- **Writers** (implementer / fixer) may compile and commit, but deny `git
+  push`, history rewrites, `rm -rf`, `sudo`, `cargo publish/clean/install`,
+  and direct state edits.
+- **No nested teams**: every subagent denies spawning another subagent, which
+  would otherwise break single-writer compile exclusivity.
+
+The rules match raw command text, so they are a guard, not a sandbox; the
+prompt contract and review still enforce the rest.
+
 ### Rolling hierarchical IDs
 
 Tasks use unbounded rolling numeric IDs (`05`, `05.1`, `05.1.1`, ...). Any
@@ -143,16 +160,26 @@ In my view, a codebase doc should stay stable overall while its details keep
 updating — this helps agents understand the current state better than sending
 them back to stale docs that then force them to read even more source code.
 
-W1MER's codebase docs are split into two layers:
+W1MER's codebase docs use two physical layers plus an optional orientation
+fast path:
 
+- **Orientation fast path**: an optional, script-generated `ARCH_MAP.md` /
+  `ORIENT.md` (≤120 lines) with the module table, dependency edges, entry
+  chains and "where to change what". Agents read this before the long docs,
+  so routine tasks never pay the full-docset price.
 - **Stable layer**: a long-lived project map, designed to change rarely, split
   into per-module docs so an update never needs to cross documents — which
   also cuts the input/output cost and context demand of a rebuild. The
-  overview docs (`STACK → STRUCTURE → CONVENTIONS`) keep a fixed read order,
-  forming a stable prompt prefix that reliably hits provider context caches.
+  overview docs (`STACK → STRUCTURE → CONVENTIONS`) keep a fixed order and are
+  read **on demand** when a task touches toolchain, build or dependency
+  direction.
 - **Dynamic layer** (recent changes, field details): fully isolated from the
   stable layer, forming its own document series, also queryable quickly via
   the CLI.
+
+Every role also follows a hard **read budget** (≤1200 lines per task, ≤200
+lines per file, ~40 lines around a located symbol) and reports its actual
+read set as a `Read:` line, so context waste is auditable.
 
 In every **main batch**, the Reviewer also watches for architecture changes,
 summarizing a brief architecture-impact note in the review document.
@@ -179,6 +206,11 @@ without changing anything. On Windows the launcher is a `.bat` that forwards
 to the skill script. Codex reads agents as TOML files and discovers the skill
 itself from `~/.agents/skills/` (USER scope) automatically.
 
+Run `w1mer doctor` inside the project after installing (and at batch
+boundaries): it reports agent-copy drift, CLI/PATH resolution, unresolved or
+duplicate ids, and unindexed hand-written documents, without modifying
+anything.
+
 ## Project layout
 
 ```
@@ -190,7 +222,9 @@ W1MER/
     ├── SKILL.md        #   skill entry (Anthropic Agent Skills format)
     ├── references/     #   roles / scheduling / archive / codebase / mapping specs
     ├── templates/      #   .w1mer/ scaffold + schema.yaml registry
-    ├── scripts/        #   w1mer.py CLI (init/install/new/set/defer/re-rank/list/build/sync, batch lifecycle batch-start/batch-end/ensure/role-join/show/status)
+    ├── scripts/        #   w1mer.py CLI (init/install/new/adopt/doctor/set/defer/re-rank/
+    │                   #   list/build/sync, batch lifecycle batch-start/batch-end/
+    │                   #   ensure/role-join/show/status)
     └── hosts/          #   host-specific agent definitions
         ├── opencode/   #     .opencode/agent/*.md (install → ~/.config/opencode/agents/)
         ├── claude-code/    #   .claude/agents/*.md
@@ -203,6 +237,25 @@ In production use, participating in long-term development and maintenance of:
 
 - [OxideJS](https://github.com/pjh456/OxideJS/): a Rust-based JavaScript execution engine
 - [pjh_cli](https://github.com/pjh456/pjh_cli/): a C++20-based cross-platform CLI toolkit
+
+## Environment gotchas
+
+Agent tool shells are usually **non-interactive, non-login bash**: they do not
+read `~/.bashrc` or `~/.profile`. If `cargo`/`rustc` work in your terminal but
+not in an agent, expose the rustup shims on the system PATH (they re-resolve
+the active toolchain, so this is lossless):
+
+```sh
+for f in ~/.cargo/bin/*; do sudo ln -s "$f" /usr/local/bin/; done
+```
+
+Verify with `bash -c 'cargo --version && cargo nextest --version'` — not with
+an interactive shell.
+
+Likewise, a harness-provided scratch directory may be root-owned
+(`drwxr-xr-x root root /tmp/opencode`). Either `chown` it to the user, or use
+a user-owned scratch dir consistently; do not have agents and their prompt
+disagree about the path.
 
 ## FAQ
 

@@ -17,6 +17,11 @@ w1mer new <type> [--parent <id>] [--title "..."] [--doc "..." (task)]
                                   [--section <s> (task: marker in ROADMAP.md;
                                   template: perf/bug/feature/infra/backlog)]
                                   [--state <s>]   # default: type's first state
+w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
+                                  [--domain <d>] [--state <s>]
+                                  [--dry-run] [--no-build]
+                                  # adopt a hand-written doc into the series
+w1mer doctor                      # read-only archive/install health check
 w1mer set <type> <id> --state <state> [--effect "..." (task rows)]
                                    [--section <s> (task: move the row across
                                     sections — re-prioritization)]
@@ -48,6 +53,31 @@ top open row is marked `*` = the next pick). It filters task rows by state:
 default shows `todo` + `issue` (the active work); `--all` shows all four;
 `--todo/--done/--issue/--reviewed` show exactly the selected states
 (combinable). This keeps long ROADMAPs cheap to read.
+
+### Adopting legacy documents
+
+Hand-written docs (older sessions, migrations) often sit in the type
+directory or a subdirectory without a canonical `id`. `w1mer adopt` assigns
+the next sequence id, moves/renames the file into the type's directory,
+normalizes `id/title/state` frontmatter, and rebuilds the indexes:
+
+```sh
+w1mer adopt detail .w1mer/detail/explore/231_14_design.md --task 231.14 --dry-run
+w1mer adopt detail .w1mer/detail/explore/231_14_design.md --task 231.14
+```
+
+Rules:
+
+- Only files that already match the type's canonical id shape participate in
+  the sequence scan (`42`, `PERF_gc_01`, `B007`). Legacy names, dotted task
+  ids and an unexpanded `{seq:02}` never occupy a number.
+- `--parent` on `w1mer new` **derives** the id only for `{roadmap}` types
+  (`review`). For sequence types (`detail`, `perf`, `bug`) it is stored as the
+  `task:` link and the id still comes from `{seq:N}`.
+- `--dry-run` prints the target id/name and changes nothing.
+- `w1mer doctor` lists unindexed files, subdirectories with hand-written docs,
+  duplicate ids and unresolved id templates, so you can adopt deliberately
+  instead of mass-moving a legacy directory.
 
 Batch state (`batch-start` / `batch-end` / `ensure` / `role-join` / `show` /
 `status`) lives in `.w1mer/STATE.json` — a per-task ledger of base/end commits,

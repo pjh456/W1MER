@@ -78,11 +78,14 @@ intact when the orchestrator is compacted):
   it was compacted).
 - `batch-start` gates completeness: it refuses to leave a task whose expected
   roles did not join — a dropped implementer is exposed at the next boundary.
+  A main batch may still be **finished by a fixer**; `role-join <task> fixer`
+  is accepted and `batch-end` records `delivered_by: fixer` (warning, not a
+  failure).
 - `w1mer show <task>` reads the committed diff / file content at an endpoint
   from git objects, so readers never see the implementer's in-flight edits.
-- **Batch boundary ritual**: `w1mer re-rank` → re-prioritize where judgment
-  is needed (`set task <id> --section <s>`) → pick the `*` row from
-  `w1mer list`; skipped open tasks are recorded with `w1mer defer <id>` —
+- **Batch boundary ritual**: `w1mer doctor` → `w1mer re-rank` → re-prioritize
+  where judgment is needed (`set task <id> --section <s>`) → pick the `*` row
+  from `w1mer list`; skipped open tasks are recorded with `w1mer defer <id>` —
   every skip is a promotion step, so nothing defers forever.
 
 Full protocol in `references/scheduling.md` (Batch lifecycle).
@@ -104,6 +107,8 @@ by hand-editing indexes:
 ```sh
 w1mer init                    # scaffold the planning directory
 w1mer new <type> [--parent <id>] [--title "..."]   # create an entry
+w1mer adopt <type> <path> [--task <id>] [--dry-run] # adopt a hand-written doc
+w1mer doctor                  # read-only archive/install health check
 w1mer set <type> <id> --state <state>              # update state
 w1mer batch-start <task>     # record batch boundary (STATE.json)
 w1mer show <task>            # committed diff / file at an endpoint
@@ -125,12 +130,19 @@ sync).
 
 Codebase docs split into two layers for provider context-cache friendliness:
 
+- **Orientation fast path** (`.w1mer/codebase/ARCH_MAP.md` or `ORIENT.md`,
+  optional, ≤120 lines): module table, dependency edges, entry chains,
+  "where to change what". Script-generated so it is cheap to refresh. Agents
+  read this first.
 - **Stable layer** (`.w1mer/codebase/`): overview docs `STACK → STRUCTURE →
-  CONVENTIONS` (fixed read order — a stable prompt prefix that hits caches)
-  + one doc per module (`<module>.md`), read on demand for the module
-  touched.
+  CONVENTIONS` (fixed order — a stable prompt prefix when they are needed)
+  + one doc per module (`<module>.md`), read on demand, one section at a time.
 - **Dynamic layer** (recent changes, field details): isolated, never inserted
   into the stable prefix; read on demand via the CLI.
+
+Context budget for every role: ≤1200 lines per task, ≤200 lines per file,
+~40 lines around a located symbol; report the actual read set as a `Read:`
+line.
 
 Writes are throttled: the Reviewer records a short architecture-impact note
 in its review doc; a periodic **compact** merges deltas into the target
@@ -173,5 +185,12 @@ python3 <skill-dir>/scripts/w1mer.py install [--host opencode|claude-code|codex|
 (opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,
 codex → `~/.codex/agents/`) and puts a `w1mer` launcher on PATH (symlink the
 skill script with `--link`). `install --list` prints the target locations
-without changing anything. Codex reads agents as TOML files and picks up the
-skill itself from `~/.agents/skills/` automatically.
+without changing anything. After installing, run `w1mer doctor` inside the
+project: it checks agent-copy drift, CLI/PATH resolution, unresolved or
+duplicate ids, and unindexed hand-written docs. Codex reads agents as TOML
+files and picks up the skill itself from `~/.agents/skills/` automatically.
+
+The shipped host files use the **OpenCode V2 `permissions:` list** (ordered,
+last matching rule wins). Readers deny build/test/format and git writes;
+writers deny irreversible operations; no subagent may spawn another
+subagent. See `references/roles.md` (Permissions).

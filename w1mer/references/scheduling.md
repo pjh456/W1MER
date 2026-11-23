@@ -65,6 +65,19 @@ reviewer, fixer). This is what makes a dropped implementer *visible*: the next
 way past an incomplete task is a repair sub-batch on its sub-id (`05` →
 `05.1`), which the gate allows.
 
+**Recovery is legal.** A main batch may be finished by a **fixer** after its
+implementer drops out. The CLI accepts `role-join <task> fixer` on a main
+batch, and `batch-end` **records what happened without blocking**:
+
+- fixer joined, main roles missing → `delivered_by: fixer`,
+  `missing_roles: [...]`, plus a warning on stderr;
+- fixer joined, all main roles present → `also_joined: fixer`;
+- no fixer, main roles missing → `delivered_by: incomplete` + warning.
+
+`w1mer status` shows `delivered_by`, so the ledger never hides a
+fixer-delivered main batch. Only the *next* `batch-start` gate blocks; closing
+a batch never does.
+
 **Reading committed work**: `w1mer show <task>` prints the cumulative diff
 `base..end` (planning dir excluded); `w1mer show <task> --file <path> --at
 base|end` reads a file at an endpoint. The Reviewer reads `end`; the Explorer
@@ -74,6 +87,9 @@ implementer's in-flight edits are invisible to them.
 **Batch boundary ritual** (after `batch-end`, before the next
 `batch-start`):
 
+0. `w1mer doctor` — archive/install health: unresolved or duplicate ids,
+   unindexed hand-written docs, stale agent copies, CLI/PATH drift. Fix
+   warnings that matter; legacy docs can be adopted one by one.
 1. `w1mer re-rank` — deterministic: re-sorts each section by (defer desc,
    id asc); closed rows sink with defer reset.
 2. Re-prioritize where judgment is needed: `w1mer set task <id> --section
@@ -103,9 +119,17 @@ repair), keep using a Fixer.
 
 ## Context discipline
 
+- Every role reads `.w1mer/codebase/INDEX.md` first; an optional
+  `codebase/ARCH_MAP.md` / `ORIENT.md` (≤120 lines) comes before the long
+  overview docs. `STACK → STRUCTURE → CONVENTIONS` are on-demand, not a
+  mandatory prefix: read them only when the task touches toolchain, build,
+  CI or dependency direction.
+- Read budget: ≤1200 lines per task, ≤200 lines per file, ~40 lines around a
+  located symbol. Never bulk-read module docs, test corpora, generated files,
+  lockfiles or benchmark blobs.
 - The orchestrator receives **compressed conclusions only** from sub-agents:
   changed-file list (one line each), verification result, commit hash +
-  message, leftover risks. Never full code or analysis bodies.
+  message, leftover risks, and a `Read:` line with the actual read set.
 - Sub-agents write full content directly to archive documents; the
   orchestrator gets a "written to <doc>" confirmation.
 
@@ -119,4 +143,5 @@ Verification:    <tests passed / bench before→after>
 Commit:          <hash> <message>
 Risks left:      <none | ...>
 Pre-existing:    <bugs found not caused by this task, orchestrator-only>
+Read:            <path>:<line-range>, ...
 ```
