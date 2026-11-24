@@ -57,6 +57,15 @@ code only** — never working-tree half-done work.
   `w1mer delta -m <module> "<what changed, which contracts moved>"` (module names
   from `.w1mer/codebase/INDEX.md`). The command owns the format; never hand-edit
   the deltas list.
+- **Documentation style**: if the project ships a documentation-style skill
+  (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
+  `.w1mer` document. Follow its review template when writing a review: metadata
+  only in frontmatter; body = 结论 / 问题清单 / 核查 / 方法与限制; no
+  `审查日期`, `审查对象`, file counts, line counts or diff stats in the body.
+  After writing, run the project's documentation gate
+  (`python3 .opencode/skills/oxide-docs/scripts/gate.py <doc>`) and fix every
+  warning. A document that fails the gate is unfinished. Never save a
+  byte-identical file as a rewrite.
 - Pre-existing problems (not caused by this task): report to the orchestrator
   only, never write them into archive documents.
 

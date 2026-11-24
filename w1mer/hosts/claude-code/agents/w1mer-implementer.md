@@ -47,6 +47,14 @@ agent compiles or writes code while you work.
   Parents close automatically once their whole subtree is finished; never
   edit parent rows by hand. Write full measured results to the results archive. Never hand-edit
   ROADMAP.md or `.w1mer/STATE.json`.
+- **Documentation style**: if the project ships a documentation-style skill
+  (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
+  `.w1mer` document. Write the results entry with a conclusion first and only the final
+  version and commit as evidence; no file counts, line counts or diff stats.
+  After writing, run the project's documentation gate
+  (`python3 .opencode/skills/oxide-docs/scripts/gate.py <doc>`) and fix every
+  warning. A document that fails the gate is unfinished. Never save a
+  byte-identical file as a rewrite.
 - Pre-existing problems you find: report to the orchestrator only, never into
   archive documents.
 
