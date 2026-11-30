@@ -63,6 +63,16 @@ fn marker_re() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"<!-- w1mer:task:([A-Za-z0-9_]+) -->").unwrap())
 }
 
+/// Normalize CRLF input so the line-oriented parser (anchored `$`, byte
+/// offsets) behaves the same on Windows-authored roadmaps.
+fn lf(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 fn row_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| regex::Regex::new(r"^\| (\d+(?:\.\d+)*) \|(.*)\|$").unwrap())
@@ -77,6 +87,8 @@ fn is_row_start(line: &str) -> bool {
 }
 
 pub fn sections(text: &str) -> Vec<Section> {
+    let text = lf(text);
+    let text = text.as_ref();
     let mut out = Vec::new();
     for caps in marker_re().captures_iter(text) {
         let m = caps.get(0).unwrap();
@@ -108,7 +120,7 @@ pub fn first_section(text: &str) -> Option<String> {
 
 /// Parse one row line into `(id, padded cells, raw cell count)`.
 pub fn parse_row(line: &str) -> Option<(String, Vec<String>, usize)> {
-    let caps = row_re().captures(line)?;
+    let caps = row_re().captures(line.trim_end_matches('\r'))?;
     let id = caps[1].to_string();
     let mut cells: Vec<String> = split_cells(&caps[2])
         .into_iter()
@@ -144,13 +156,15 @@ fn id_key(id: &str) -> Vec<u64> {
 
 pub fn row_key(row: &str) -> Vec<u64> {
     row_re()
-        .captures(row)
+        .captures(row.trim_end_matches('\r'))
         .map(|c| id_key(&c[1]))
         .unwrap_or_else(|| vec![0])
 }
 
 /// Insert a row into a section's contiguous block, keeping pre-order sort.
 pub fn insert_row_into_section(text: &str, id: &str, row: &str, section: &str) -> Result<String> {
+    let text = lf(text);
+    let text = text.as_ref();
     let marker = format!("<!-- w1mer:task:{section} -->");
     let idx = text.find(&marker).ok_or_else(|| {
         let known: Vec<String> = sections(text).into_iter().map(|s| s.name).collect();
@@ -199,13 +213,17 @@ pub fn insert_row(text: &str, id: &str, title: &str, doc: &str, section: &str) -
 
 pub fn task_ids(text: &str) -> Vec<String> {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let text = lf(text);
     let re = RE.get_or_init(|| regex::Regex::new(r"(?m)^\| (\d+(?:\.\d+)*) ").unwrap());
-    re.captures_iter(text).map(|c| c[1].to_string()).collect()
+    re.captures_iter(text.as_ref())
+        .map(|c| c[1].to_string())
+        .collect()
 }
 
 pub fn all_rows(text: &str) -> Vec<TaskRow> {
+    let text = lf(text);
     let mut out = Vec::new();
-    for sec in sections(text) {
+    for sec in sections(text.as_ref()) {
         for line in &sec.rows {
             if let Some((id, cells, raw_len)) = parse_row(line) {
                 out.push(TaskRow {
@@ -232,7 +250,7 @@ pub fn row_section(text: &str, id: &str) -> Option<String> {
 /// below by id with the defer counter reset. Unknown states are kept at the
 /// end instead of being dropped (a silent data-loss footgun in the original).
 pub fn re_rank(text: &str) -> (String, Vec<(String, Vec<String>)>) {
-    let mut text = text.to_string();
+    let mut text = lf(text).into_owned();
     let mut moves = Vec::new();
     let secs = sections(&text);
     for sec in secs.iter().rev() {
@@ -322,7 +340,7 @@ pub fn set_row(
     section: Option<&str>,
     doc: Option<&str>,
 ) -> Result<String> {
-    let mut text = text.to_string();
+    let mut text = lf(text).into_owned();
     let (mut start, mut end) =
         find_row_span(&text, id).ok_or_else(|| anyhow!("task {id} not found in ROADMAP.md"))?;
 
@@ -364,6 +382,8 @@ pub fn set_row(
 }
 
 pub fn defer_row(text: &str, id: &str) -> Result<(String, i64)> {
+    let text = lf(text);
+    let text = text.as_ref();
     let (start, end) =
         find_row_span(text, id).ok_or_else(|| anyhow!("task {id} not found in ROADMAP.md"))?;
     let line = text[start..end].trim_end_matches('\n');
@@ -510,5 +530,31 @@ mod tests {
         let (t, _) = re_rank(&t);
         let ids: Vec<String> = all_rows(&t).into_iter().map(|r| r.id).collect();
         assert_eq!(ids, vec!["02", "01"]);
+    }
+
+    #[test]
+    fn crlf_documents_are_normalized() {
+        let t = insert_row(DOC, "01", "first", "—", "perf").unwrap();
+        let t = insert_row(&t, "02", "second", "—", "perf").unwrap();
+        let crlf = t.replace('\n', "\r\n");
+
+        // Reads still see rows (a trailing `\r` must not defeat `$`).
+        let ids: Vec<String> = all_rows(&crlf).into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec!["01", "02"]);
+        assert_eq!(task_ids(&crlf), vec!["01", "02"]);
+
+        // Writes normalize the whole document back to LF.
+        let inserted = insert_row(&crlf, "03", "third", "—", "perf").unwrap();
+        assert!(!inserted.contains('\r'), "{inserted:?}");
+        let ids: Vec<String> = all_rows(&inserted).into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec!["01", "02", "03"]);
+
+        let updated = set_row(&crlf, "01", Some("done"), None, None, None).unwrap();
+        assert!(!updated.contains('\r'), "{updated:?}");
+        assert_eq!(all_rows(&updated)[0].status(), "done");
+
+        let (ranked, _) = re_rank(&crlf);
+        assert!(!ranked.contains('\r'), "{ranked:?}");
+        assert_eq!(all_rows(&ranked).len(), 2);
     }
 }
