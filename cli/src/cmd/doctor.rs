@@ -278,7 +278,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         let mut no_card = Vec::new();
         for row in &rows {
             if row.is_open_in(open_states) {
-                let (kind, d) = doc_cell_status(cwd, row.doc());
+                let (kind, d) = doc_cell_status(cwd, schema, row.doc());
                 match kind {
                     "missing" => missing_docs.push((row.id.clone(), d)),
                     "label" => label_docs.push((row.id.clone(), d)),

@@ -205,7 +205,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
         match row {
             Some(r) => {
                 let doc = r.doc().to_string();
-                let plan = doc_cell_exists(cwd, &doc);
+                let plan = doc_cell_exists(cwd, schema, &doc);
                 serde_json::json!({
                     "task": r.id,
                     "section": r.section,

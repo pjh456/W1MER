@@ -59,21 +59,26 @@ pub fn find_file(cwd: &Path, tdef: &TypeDef, id: &str) -> Result<PathBuf> {
 }
 
 /// Classify a ROADMAP `Doc` cell: `ok`, `missing`, `label` or `none`.
-pub fn doc_cell_status(cwd: &Path, cell: &str) -> (&'static str, String) {
+pub fn doc_cell_status(cwd: &Path, schema: &Schema, cell: &str) -> (&'static str, String) {
     let d = cell.trim();
     if d.is_empty() || d == "—" || d == "-" {
         return ("none", d.to_string());
     }
     let token = d.split_whitespace().next().unwrap_or(d);
-    let candidates = [
+    let planning = cwd.join(PLANNING_DIR);
+    let mut candidates = vec![
         cwd.join(token),
-        cwd.join(PLANNING_DIR).join(token),
-        cwd.join(PLANNING_DIR).join("detail").join(token),
-        cwd.join(PLANNING_DIR)
-            .join("detail")
-            .join("explore")
-            .join(token),
+        planning.join(token),
+        planning.join("detail").join(token),
+        planning.join("detail").join("explore").join(token),
     ];
+    // Custom types own their own directories; a Doc cell may reference a file
+    // by name (e.g. an RFC in `rfc/`), so check every non-task type dir too.
+    for (name, tdef) in &schema.types {
+        if name != "task" {
+            candidates.push(planning.join(&tdef.dir).join(token));
+        }
+    }
     if candidates.iter().any(|p| p.exists()) {
         return ("ok", d.to_string());
     }
@@ -85,8 +90,8 @@ pub fn doc_cell_status(cwd: &Path, cell: &str) -> (&'static str, String) {
 }
 
 /// Whether a `Doc` cell resolves to a real file.
-pub fn doc_cell_exists(cwd: &Path, cell: &str) -> bool {
-    doc_cell_status(cwd, cell).0 == "ok"
+pub fn doc_cell_exists(cwd: &Path, schema: &Schema, cell: &str) -> bool {
+    doc_cell_status(cwd, schema, cell).0 == "ok"
 }
 
 /// Relative path (under `.w1mer/`) of a task's review doc, plus existence.
@@ -301,15 +306,66 @@ mod tests {
     #[test]
     fn doc_cell_status_kinds() {
         let tmp = tempfile::tempdir().unwrap();
+        let schema = Schema::default();
         std::fs::create_dir_all(tmp.path().join(".w1mer/detail")).unwrap();
         std::fs::write(tmp.path().join(".w1mer/detail/card.md"), "x").unwrap();
-        assert_eq!(doc_cell_status(tmp.path(), "—").0, "none");
-        assert_eq!(doc_cell_status(tmp.path(), "card.md").0, "ok");
-        assert_eq!(doc_cell_status(tmp.path(), "detail/card.md").0, "ok");
-        assert_eq!(doc_cell_status(tmp.path(), "split/missing.md").0, "missing");
-        assert_eq!(doc_cell_status(tmp.path(), "some label").0, "label");
-        assert!(doc_cell_exists(tmp.path(), "card.md"));
-        assert!(!doc_cell_exists(tmp.path(), "—"));
+        assert_eq!(doc_cell_status(tmp.path(), &schema, "—").0, "none");
+        assert_eq!(doc_cell_status(tmp.path(), &schema, "card.md").0, "ok");
+        assert_eq!(
+            doc_cell_status(tmp.path(), &schema, "detail/card.md").0,
+            "ok"
+        );
+        assert_eq!(
+            doc_cell_status(tmp.path(), &schema, "split/missing.md").0,
+            "missing"
+        );
+        assert_eq!(
+            doc_cell_status(tmp.path(), &schema, "some label").0,
+            "label"
+        );
+        assert!(doc_cell_exists(tmp.path(), &schema, "card.md"));
+        assert!(!doc_cell_exists(tmp.path(), &schema, "—"));
+    }
+
+    #[test]
+    fn doc_cell_status_uses_custom_schema_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = Schema {
+            types: BTreeMap::from([
+                (
+                    "task".to_string(),
+                    TypeDef {
+                        dir: "detail".into(),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "rfc".to_string(),
+                    TypeDef {
+                        dir: "rfc".into(),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "plan".to_string(),
+                    TypeDef {
+                        dir: "plans".into(),
+                        ..Default::default()
+                    },
+                ),
+            ]),
+            ..Default::default()
+        };
+        std::fs::create_dir_all(tmp.path().join(".w1mer/rfc")).unwrap();
+        std::fs::write(tmp.path().join(".w1mer/rfc/RFC_01_design.md"), "x").unwrap();
+        std::fs::create_dir_all(tmp.path().join(".w1mer/plans")).unwrap();
+        std::fs::write(tmp.path().join(".w1mer/plans/plan.md"), "x").unwrap();
+        assert_eq!(
+            doc_cell_status(tmp.path(), &schema, "RFC_01_design.md").0,
+            "ok"
+        );
+        assert_eq!(doc_cell_status(tmp.path(), &schema, "plan.md").0, "ok");
+        assert!(doc_cell_exists(tmp.path(), &schema, "RFC_01_design.md"));
     }
 
     #[test]
