@@ -65,6 +65,11 @@ pub struct TypeDef {
     pub closed_states: Vec<String>,
     #[serde(default)]
     pub domains: Vec<String>,
+    /// Fill the parent task's empty `Doc` cell when this type is created with
+    /// `--parent`. Defaults to the built-in `detail` behaviour; custom types
+    /// (plan, rfc, ...) can opt in explicitly.
+    #[serde(default)]
+    pub link_to_task_doc: Option<bool>,
     #[serde(rename = "static", default)]
     pub static_items: Vec<String>,
     /// Scan subdirectories as well (adopting a legacy `explore/` tree).
@@ -83,6 +88,11 @@ impl TypeDef {
 
     pub fn first_state(&self) -> &str {
         self.states.first().map(String::as_str).unwrap_or("todo")
+    }
+
+    /// Whether a new entry should be linked into its parent task's `Doc` cell.
+    pub fn links_to_task_doc(&self, kind: &str) -> bool {
+        self.link_to_task_doc.unwrap_or(kind == "detail")
     }
 
     /// Defaults keep the built-in W1MER task protocol when a project does not

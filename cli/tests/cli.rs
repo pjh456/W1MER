@@ -290,6 +290,41 @@ fn project_gates_are_enforced() {
 }
 
 #[test]
+fn custom_type_can_link_its_doc_to_the_parent_task() {
+    let f = Fixture::new();
+    f.schema_replace(
+        "  detail:\n",
+        "  rfc:\n    dir: \"rfc\"\n    id: \"RFC_{seq:02}\"\n    file: \"{id}_{slug}.md\"\n    index: [id, title, task, state, doc]\n    states: [draft, final]\n    link_to_task_doc: true\n\n  detail:\n",
+    );
+    f.ok(&["new", "task", "--section", "perf", "--title", "父任务"]);
+    f.ok(&["new", "rfc", "--parent", "01", "--title", "设计"]);
+    assert!(f.exists(".w1mer/rfc/RFC_01_设计.md"));
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("rfc/RFC_01_设计.md"), "{road}");
+}
+
+#[test]
+fn domain_order_applies_to_custom_type_prefixes() {
+    let f = Fixture::new();
+    f.schema_replace(
+        "  detail:\n",
+        "  plan:\n    dir: \"plans\"\n    id: \"PLAN_{domain}_{seq:02}\"\n    file: \"{id}.md\"\n    index: [id, title, state]\n    states: [draft, done]\n    domains: [gc, api]\n\n  detail:\n",
+    );
+    f.write(
+        ".w1mer/plans/INDEX.md",
+        "# Plans\n\n| ID | Title | State |\n|----|-------|-------|\n<!-- w1mer:rows -->\n<!-- /w1mer:rows -->\n",
+    );
+    // Create `api` first so only the declared domain order can put `gc` on top.
+    f.ok(&["new", "plan", "--domain", "api", "--title", "接口"]);
+    f.ok(&["new", "plan", "--domain", "gc", "--title", "回收"]);
+    f.ok(&["build"]);
+    let index = f.read(".w1mer/plans/INDEX.md");
+    let gc = index.find("PLAN_gc_01").expect("gc row missing");
+    let api = index.find("PLAN_api_01").expect("api row missing");
+    assert!(gc < api, "declared domain order ignored:\n{index}");
+}
+
+#[test]
 fn next_computes_the_three_role_table() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "第一"]);

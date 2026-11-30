@@ -42,6 +42,15 @@ types:
     file: "{id}_{slug}.md"
     index: [id, title, state, doc]
     states: [active, archived]
+    # link_to_task_doc: true     # default: detail auto-fills an empty Doc cell
+
+  results:
+    dir: "results"
+    id: "RES_{roadmap}"          # derived from the completed task id; "." -> "_"
+    file: "{id}_{slug}.md"
+    index: [id, title, task, state, doc]
+    states: [pending, done]
+    # link_to_task_doc: true     # opt in to filling the parent's empty Doc cell
 
 # CLI default behaviors: flags pre-set for a subcommand.
 # Precedence: command line > defaults > intrinsic default.

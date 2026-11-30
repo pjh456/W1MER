@@ -77,7 +77,7 @@ pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     }
     let body = body_for(cwd, args.kind, schema.zh(), &nid, &state, &title)?;
     frontmatter::write(&path, &meta, &body)?;
-    if args.kind == "detail" {
+    if tdef.links_to_task_doc(args.kind) {
         if let Some(parent) = args.parent {
             link_parent_doc(cwd, parent, &path)?;
         }

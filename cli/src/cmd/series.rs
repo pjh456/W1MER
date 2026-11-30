@@ -166,26 +166,26 @@ pub fn next_id(
 }
 
 pub fn preorder_sort(ids: Vec<String>, domains: &[String]) -> Vec<String> {
-    // Mirrors the Python key `(prefix, numbers, id)`, with perf domains ranked
-    // first in their declared semantic order. `R_B048` therefore sorts after
-    // every `R_<digits>` id, exactly as before.
+    // Mirrors the Python key `(prefix, numbers, id)`. A `<prefix>_<domain>_<n>`
+    // id whose middle token is a declared domain ranks first in that domain's
+    // semantic order, so `PERF_gc_01`, `PLAN_gc_07`, etc. all sort by the
+    // `domains:` list rather than alphabetically. Everything else keeps the
+    // numeric pre-order (so `R_B048` still sorts after every `R_<digits>` id).
     static NUM_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static PERF_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static DOMAIN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let num_re = NUM_RE.get_or_init(|| regex::Regex::new(r"\d+").unwrap());
-    let perf_re = PERF_RE.get_or_init(|| regex::Regex::new(r"^PERF_(\w+)_(\d+)$").unwrap());
+    let domain_re = DOMAIN_RE.get_or_init(|| regex::Regex::new(r"^[^_]+_(\w+)_(\d+)$").unwrap());
 
     let mut keyed: Vec<(u8, usize, String, Vec<u64>, String)> = ids
         .into_iter()
         .map(|id| {
             if !domains.is_empty() {
-                if let Some(c) = perf_re.captures(&id) {
+                if let Some(c) = domain_re.captures(&id) {
                     let dom = &c[1];
-                    let seq: u64 = c[2].parse().unwrap_or(0);
-                    let idx = domains
-                        .iter()
-                        .position(|d| d == dom)
-                        .unwrap_or(domains.len());
-                    return (0, idx, String::new(), vec![seq], id.clone());
+                    if let Some(idx) = domains.iter().position(|d| d == dom) {
+                        let seq: u64 = c[2].parse().unwrap_or(0);
+                        return (0, idx, String::new(), vec![seq], id.clone());
+                    }
                 }
             }
             let prefix = id
@@ -273,6 +273,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(next_id(&review, Some("05.1"), None, &[]), "R_05_1");
+    }
+
+    #[test]
+    fn domain_order_applies_to_any_prefix() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let domains = vec!["gc".to_string(), "api".to_string()];
+
+        // PERF keeps its existing semantic ordering.
+        assert_eq!(
+            preorder_sort(ids(&["PERF_gc_02", "PERF_api_01"]), &domains),
+            ids(&["PERF_gc_02", "PERF_api_01"])
+        );
+        // Any `<prefix>_<domain>_<n>` type gets the same treatment.
+        assert_eq!(
+            preorder_sort(ids(&["PLAN_api_07", "PLAN_gc_03"]), &domains),
+            ids(&["PLAN_gc_03", "PLAN_api_07"])
+        );
+        // A middle token that is not a declared domain falls back to numeric
+        // pre-order and sorts after the ranked domains.
+        assert_eq!(
+            preorder_sort(ids(&["PLAN_zzz_01", "PLAN_api_02", "PLAN_gc_01"]), &domains),
+            ids(&["PLAN_gc_01", "PLAN_api_02", "PLAN_zzz_01"])
+        );
     }
 
     #[test]
