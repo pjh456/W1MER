@@ -20,6 +20,30 @@ fn review_doc(cwd: &Path, task: &str) -> (String, bool) {
     (rel, exists)
 }
 
+/// The ROADMAP row a finished batch should be re-reviewed under.
+///
+/// A repair batch gets its own ledger id (`01.1`, `05.1.1`, ...) and has no row
+/// of its own, so the review lands on the nearest ancestor that does. A main
+/// batch normally resolves to itself; if its row vanished (archived/renamed)
+/// the same ancestor walk keeps the review instead of silently dropping it.
+fn resolve_review_target(cwd: &Path, batch_id: &str, kind: state::BatchType) -> Option<String> {
+    if task_status(cwd, batch_id).is_some() {
+        return Some(batch_id.to_string());
+    }
+    // A top-level main batch has no ancestor row to fall back to.
+    if kind == state::BatchType::Main && !batch_id.contains('.') {
+        return None;
+    }
+    let mut id = batch_id;
+    while let Some((parent, _)) = id.rsplit_once('.') {
+        id = parent;
+        if task_status(cwd, id).is_some() {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
 /// A repair batch gets its own ledger id (`01.1`, `01.2`, ...); reusing the
 /// closed main-batch id would make `role-join` reject the fixer as a late join.
 fn next_sub_batch_id(cwd: &Path, target: &str) -> Result<String> {
@@ -162,17 +186,23 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
     }
 
     let reviewer = if mode == "main" {
-        prev.as_ref()
-            .filter(|(id, _)| task_status(cwd, id).as_deref() == Some("done"))
-            .map(|(id, _)| {
-                let (doc, exists) = review_doc(cwd, id);
-                serde_json::json!({
-                    "task": id,
-                    "status": "done",
-                    "review_doc": doc,
-                    "exists": exists,
-                })
-            })
+        prev.as_ref().and_then(|(batch_id, kind)| {
+            let target_id = resolve_review_target(cwd, batch_id, *kind)?;
+            if task_status(cwd, &target_id).as_deref() != Some("done") {
+                return None;
+            }
+            let (doc, exists) = review_doc(cwd, &target_id);
+            let mut value = serde_json::json!({
+                "task": target_id,
+                "status": "done",
+                "review_doc": doc,
+                "exists": exists,
+            });
+            if batch_id != &target_id {
+                value["batch"] = serde_json::json!(batch_id);
+            }
+            Some(value)
+        })
     } else {
         None
     };
@@ -262,12 +292,21 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
     } else {
         if let Some(rev) = &reviewer {
             let s = |k: &str| rev[k].as_str().unwrap_or("-").to_string();
-            println!(
-                "reviewer:    {}  (status={}, review_doc={})",
-                s("task"),
-                s("status"),
-                s("review_doc")
-            );
+            match rev["batch"].as_str() {
+                Some(batch) => println!(
+                    "reviewer:    {}  (status={}, batch={}, review_doc={})",
+                    s("task"),
+                    s("status"),
+                    batch,
+                    s("review_doc")
+                ),
+                None => println!(
+                    "reviewer:    {}  (status={}, review_doc={})",
+                    s("task"),
+                    s("status"),
+                    s("review_doc")
+                ),
+            }
         } else {
             println!("reviewer:    -");
         }

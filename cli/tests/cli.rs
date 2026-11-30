@@ -329,6 +329,46 @@ fn sub_mode_repairs_an_older_issue_task() {
 }
 
 #[test]
+fn sub_batch_fix_is_scheduled_for_re_review_in_next_main_batch() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "第一"]);
+    full_batch(&f, "01", "main");
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+
+    // The reviewer flags task 01: `next` recommends a fresh repair ledger id.
+    f.ok(&["set", "task", "01", "--state", "issue"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "chore: flag 01"]);
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "sub", "{json}");
+    assert_eq!(json["batch"], "01.1", "{json}");
+    assert_eq!(json["target"], "01", "{json}");
+
+    // The fixer repairs 01 under ledger id 01.1 and closes that sub-batch.
+    full_batch(&f, "01.1", "sub");
+    f.write("fix.txt", "repaired\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "fix: repair one"]);
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "chore: mark 01 done"]);
+    f.ok(&["batch-end", "01.1"]);
+
+    // `01.1` has no ROADMAP row; the reviewer must still target task 01.
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "main", "{json}");
+    assert_eq!(json["reviewer"]["task"], "01", "{json}");
+    assert_eq!(json["reviewer"]["batch"], "01.1", "{json}");
+    assert_eq!(json["reviewer"]["status"], "done", "{json}");
+    let text = f.ok(&["next"]);
+    assert!(text.contains("reviewer:    01"), "{text}");
+    assert!(text.contains("batch=01.1"), "{text}");
+}
+
+#[test]
 fn next_skips_epics_with_open_children() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "史诗"]);
