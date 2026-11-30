@@ -1,0 +1,4 @@
+# Templates, host agents and schemas are embedded at compile time via
+# `include_bytes!`, so they must have identical bytes on every platform.
+# Keep the working tree LF even when `core.autocrlf` is enabled (Windows).
+* text=auto eol=lf

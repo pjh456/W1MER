@@ -178,6 +178,9 @@ fn exe_name() -> &'static str {
 }
 
 fn install_self(bin_dir: &Path, link: bool) -> Result<()> {
+    // `link` is only honored on Unix; Windows always copies.
+    #[cfg(not(unix))]
+    let _ = link;
     let src = std::env::current_exe().context("cannot resolve the current executable")?;
     let dst = bin_dir.join(exe_name());
     if src == dst {

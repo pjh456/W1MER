@@ -141,14 +141,19 @@ mod tests {
 
         let mut bodies: BTreeMap<String, String> = BTreeMap::new();
         for role in manifest["roles"].as_object().unwrap().keys() {
-            let text =
-                std::fs::read_to_string(root.join("roles").join(format!("{role}.md"))).unwrap();
+            // Windows checkouts may use CRLF (`core.autocrlf`), while the
+            // sources are stored and embedded with LF. Normalize both sides so
+            // the comparison is about content, not line endings.
+            let text = std::fs::read_to_string(root.join("roles").join(format!("{role}.md")))
+                .unwrap()
+                .replace("\r\n", "\n");
             let mut body = text.trim_start_matches('\n').to_string();
             for (key, value) in snippets {
-                body = body.replace(
-                    &format!("{{{{{key}}}}}"),
-                    value.as_str().expect("snippet must be a string"),
-                );
+                let snippet = value
+                    .as_str()
+                    .expect("snippet must be a string")
+                    .replace("\r\n", "\n");
+                body = body.replace(&format!("{{{{{key}}}}}"), &snippet);
             }
             assert!(
                 !body.contains("{{"),
@@ -173,7 +178,7 @@ mod tests {
             let body = bodies
                 .get(role)
                 .unwrap_or_else(|| panic!("no role body for {role}"));
-            let text = std::str::from_utf8(bytes).unwrap();
+            let text = std::str::from_utf8(bytes).unwrap().replace("\r\n", "\n");
             assert!(
                 text.contains(body.as_str()),
                 "{host}/{rel} does not embed the expanded body of role {role}"
