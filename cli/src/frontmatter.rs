@@ -50,6 +50,40 @@ pub fn read_meta(path: &Path) -> Result<Meta> {
     }
 }
 
+/// Strip one layer of YAML quoting from a scalar value.
+///
+/// Hand-written and generated frontmatter is usually unquoted, in which case
+/// this is a byte-identical identity. Standard quoted YAML used by external
+/// tools (`title: "Fix: memory leak"`) must not leak its outer quotes into
+/// INDEX cells.
+fn unquote(v: &str) -> String {
+    if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+        let inner = &v[1..v.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return out;
+    }
+    if v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'') {
+        return v[1..v.len() - 1].replace("''", "'");
+    }
+    v.to_string()
+}
+
 pub fn parse(text: &str) -> (Meta, String) {
     let normalized = text.replace("\r\n", "\n");
     let mut out = Meta::new();
@@ -63,7 +97,7 @@ pub fn parse(text: &str) -> (Meta, String) {
     let block = &rest[..end];
     for line in block.split('\n') {
         if let Some((k, v)) = line.split_once(": ") {
-            out.push((k.trim().to_string(), v.trim().to_string()));
+            out.push((k.trim().to_string(), unquote(v.trim())));
         } else if let Some(k) = line.strip_suffix(':') {
             if !k.trim().is_empty() {
                 out.push((k.trim().to_string(), String::new()));
@@ -104,6 +138,23 @@ mod tests {
         assert_eq!(get(&meta, "title"), Some("复审 05.1"));
         assert_eq!(body, "# body\n");
         assert_eq!(render(&meta, &body), src);
+    }
+
+    #[test]
+    fn quoted_values_are_unquoted() {
+        let src = "---\n\
+                   title: \"Fix: memory leak\"\n\
+                   note: 'a: b'\n\
+                   escaped: \"say \\\"hi\\\" and \\\\ ok\"\n\
+                   plain: hello world\n\
+                   ---\n\
+                   # body\n";
+        let (meta, _) = parse(src);
+        assert_eq!(get(&meta, "title"), Some("Fix: memory leak"));
+        assert_eq!(get(&meta, "note"), Some("a: b"));
+        assert_eq!(get(&meta, "escaped"), Some("say \"hi\" and \\ ok"));
+        // Unquoted values stay byte-identical.
+        assert_eq!(get(&meta, "plain"), Some("hello world"));
     }
 
     #[test]
