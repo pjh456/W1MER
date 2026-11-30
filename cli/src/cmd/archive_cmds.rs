@@ -826,6 +826,7 @@ pub fn run_list(
     kind: Option<&str>,
     shown: &[&str],
     include_frozen: bool,
+    json: bool,
 ) -> Result<()> {
     let types: Vec<(&String, &TypeDef)> = match kind {
         Some(k) => {
@@ -835,6 +836,81 @@ pub fn run_list(
         }
         None => schema.ordered_types(),
     };
+
+    if json {
+        let mut root = serde_json::Map::new();
+        if kind.is_none() || kind == Some("task") {
+            let text = std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md"))
+                .unwrap_or_default();
+            let open_states = schema
+                .types
+                .get("task")
+                .map(|t| t.open_states.as_slice())
+                .unwrap_or(&[]);
+            let tasks: Vec<serde_json::Value> = crate::roadmap::ordered_rows(
+                &text,
+                include_frozen,
+                &schema.frozen_sections,
+                open_states,
+            )
+            .into_iter()
+            .filter(|r| shown.contains(&r.status()))
+            .map(|r| {
+                serde_json::json!({
+                    "id": r.id,
+                    "section": r.section,
+                    "title": r.title(),
+                    "doc": r.doc(),
+                    "status": r.status(),
+                    "defer": r.defer(),
+                })
+            })
+            .collect();
+            root.insert("tasks".into(), serde_json::Value::Array(tasks));
+        }
+        let mut type_map = serde_json::Map::new();
+        for (name, tdef) in &types {
+            if name.as_str() == "task" {
+                continue;
+            }
+            let files = collect_files(cwd, tdef)?;
+            let mut entries = Vec::new();
+            for id in preorder_sort(files.keys().cloned().collect(), &tdef.domains) {
+                let meta = frontmatter::read_meta(&files[&id])?;
+                let mut obj = serde_json::Map::new();
+                for (k, v) in meta {
+                    obj.insert(k, serde_json::Value::String(v));
+                }
+                obj.insert(
+                    "file".into(),
+                    serde_json::Value::String(
+                        files[&id]
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("-")
+                            .to_string(),
+                    ),
+                );
+                entries.push(serde_json::Value::Object(obj));
+            }
+            type_map.insert(name.to_string(), serde_json::Value::Array(entries));
+        }
+        if kind.is_none() {
+            root.insert("types".into(), serde_json::Value::Object(type_map));
+            root.insert(
+                "codebase_modules".into(),
+                serde_json::json!(codebase_modules(cwd)),
+            );
+        } else if kind != Some("task") {
+            root.insert("entries".into(), serde_json::Value::Object(type_map));
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::Value::Object(root))?
+        );
+        return Ok(());
+    }
+
     for (name, tdef) in types {
         if name == "task" {
             crate::cmd::roadmap_cmds::print_tasks(cwd, schema, shown, include_frozen)?;

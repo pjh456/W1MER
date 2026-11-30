@@ -20,6 +20,7 @@ pub struct ShowArgs<'a> {
     pub at: &'a str,
     pub lines: Option<(usize, usize)>,
     pub all_files: bool,
+    pub json: bool,
 }
 
 pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> {
@@ -59,11 +60,35 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
                     );
                 }
                 let b = b.min(lines.len());
-                for line in &lines[a - 1..b] {
-                    println!("{line}");
+                if args.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "file": path,
+                            "at": commit,
+                            "lines": &lines[a - 1..b],
+                        }))?
+                    );
+                } else {
+                    for line in &lines[a - 1..b] {
+                        println!("{line}");
+                    }
                 }
             }
-            None => print!("{content}"),
+            None => {
+                if args.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "file": path,
+                            "at": commit,
+                            "content": content,
+                        }))?
+                    );
+                } else {
+                    print!("{content}");
+                }
+            }
         }
         return Ok(());
     }
@@ -82,13 +107,44 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
     };
 
     if args.files {
-        for (added, deleted, path) in git.numstat(&base, &end, excludes)? {
-            println!("{added}\t{deleted}\t{path}");
+        let files: Vec<serde_json::Value> = git
+            .numstat(&base, &end, excludes)?
+            .into_iter()
+            .map(|(added, deleted, path)| {
+                serde_json::json!({"added": added, "deleted": deleted, "path": path})
+            })
+            .collect();
+        if args.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({"files": files}))?
+            );
+        } else {
+            for f in &files {
+                println!(
+                    "{}\t{}\t{}",
+                    f["added"].as_str().unwrap_or(""),
+                    f["deleted"].as_str().unwrap_or(""),
+                    f["path"].as_str().unwrap_or("")
+                );
+            }
         }
         return Ok(());
     }
 
     let diff = git.diff(&base, &end, args.stat, excludes)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "task": args.task,
+                "base": base,
+                "end": end,
+                "diff": diff,
+            }))?
+        );
+        return Ok(());
+    }
     if diff.trim().is_empty() {
         if excludes.is_empty() {
             println!(
@@ -109,7 +165,7 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
     Ok(())
 }
 
-pub fn run_commits(cwd: &Path, task: &str) -> Result<()> {
+pub fn run_commits(cwd: &Path, task: &str, json: bool) -> Result<()> {
     let entry = state::find_entry(cwd, task)?
         .ok_or_else(|| anyhow!("task {task} not in STATE.json or STATE_ARCHIVE.json"))?;
     let base = entry
@@ -122,6 +178,25 @@ pub fn run_commits(cwd: &Path, task: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("task {task} is in progress (end not set)"))?;
     let git = Git::new(cwd);
     let log = git.log_oneline(base, end)?;
+    if json {
+        let commits: Vec<serde_json::Value> = log
+            .lines()
+            .filter_map(|line| {
+                line.split_once(' ')
+                    .map(|(hash, subject)| serde_json::json!({"hash": hash, "subject": subject}))
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "task": task,
+                "base": base,
+                "end": end,
+                "commits": commits,
+            }))?
+        );
+        return Ok(());
+    }
     if log.trim().is_empty() {
         println!("(no commits in {}..{})", git.short(base), git.short(end));
     } else {

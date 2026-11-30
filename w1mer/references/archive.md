@@ -36,12 +36,12 @@ w1mer batch-end <task> [--allow-dirty] [--skip-gates]
 w1mer ensure <task> [--type main|sub]        # idempotent batch-start (subagent startup)
 w1mer role-join <task> <role>                # record role liveness
 w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
-                                                 [--lines A:B]
+                                                 [--lines A:B] [--json]
                                    # falls back to STATE_ARCHIVE.json for old tasks
-w1mer commits <task>                         # commits in base..end (archive-aware)
+w1mer commits <task> [--json]                # commits in base..end (archive-aware)
 w1mer next [--json]                          # scheduling table for the next batch
 w1mer status [--json]                        # current batch state + completeness
-w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
+w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--json]
                                     # task default: todo+issue
 w1mer defer <task>                 # increment a task's defer counter (it was skipped)
 w1mer re-rank                      # re-sort sections by (defer desc, id asc); closed rows sink

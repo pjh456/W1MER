@@ -115,6 +115,9 @@ fn init_and_create_entries() {
     assert!(f.exists(".w1mer/review/R_01.md"));
     let road = f.read(".w1mer/ROADMAP.md");
     assert!(road.contains("detail/01_方案.md"), "{road}");
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
+    assert_eq!(json["tasks"][0]["id"], "01");
+    assert_eq!(json["types"]["detail"][0]["id"], "01");
 }
 
 #[test]
@@ -337,6 +340,13 @@ fn show_files_hides_lockfiles_and_lines_slices_a_file() {
     let diff = f.ok(&["show", "01"]);
     assert!(diff.contains("+line1"));
     assert!(!diff.contains("noise"));
+
+    let json: serde_json::Value =
+        serde_json::from_str(&f.ok(&["show", "01", "--files", "--json"])).unwrap();
+    assert_eq!(json["files"][0]["path"], "src/a.rs");
+    let json: serde_json::Value =
+        serde_json::from_str(&f.ok(&["commits", "01", "--json"])).unwrap();
+    assert_eq!(json["commits"][0]["subject"], "feat: add");
 }
 
 #[test]
@@ -553,6 +563,30 @@ fn doctor_aggregates_and_verbose_expands() {
     assert!(compact.contains("0 error(s)"));
     let verbose = f.ok(&["doctor", "--verbose"]);
     assert!(verbose.contains("Doc is a label"), "{verbose}");
+}
+
+#[test]
+fn doctor_flags_review_mismatch_and_arch_map_budget() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["set", "task", "01", "--state", "reviewed"]);
+    f.write(
+        ".w1mer/review/R_01.md",
+        "---\nid: R_01\ntitle: review\nstate: issues\n---\n",
+    );
+    let map = (0..130)
+        .map(|i| format!("- line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    f.write(".w1mer/codebase/ARCH_MAP.md", &format!("# map\n{map}\n"));
+    let out = f.ok(&["doctor"]);
+    assert!(out.contains("task/review state mismatch"), "{out}");
+    assert!(out.contains("budget 120"), "{out}");
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        verbose.contains("reviewed but review state is issues"),
+        "{verbose}"
+    );
 }
 
 #[test]

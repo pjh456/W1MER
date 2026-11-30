@@ -107,9 +107,16 @@ enum Cmd {
         /// Do not hide paths matched by schema show_exclude
         #[arg(long)]
         all_files: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
     },
     /// List the commits in a finished batch
-    Commits { task: String },
+    Commits {
+        task: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Create an archive entry
     New {
         #[arg(value_name = "TYPE")]
@@ -193,6 +200,9 @@ enum Cmd {
         /// Include sections named in schema frozen_sections
         #[arg(long)]
         include_frozen: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
     },
     /// Increment a task row's defer counter (it was skipped)
     Defer { id: String },
@@ -350,6 +360,7 @@ fn real_main() -> Result<i32> {
             at,
             lines,
             all_files,
+            json,
         } => {
             if !matches!(at.as_str(), "base" | "end") {
                 bail!("--at must be base or end");
@@ -366,10 +377,11 @@ fn real_main() -> Result<i32> {
                     at,
                     lines,
                     all_files: *all_files,
+                    json: *json,
                 },
             )?
         }
-        Cmd::Commits { task } => cmd::show::run_commits(&cwd, task)?,
+        Cmd::Commits { task, json } => cmd::show::run_commits(&cwd, task, *json)?,
         Cmd::New {
             kind,
             parent,
@@ -468,9 +480,17 @@ fn real_main() -> Result<i32> {
             issue,
             reviewed,
             include_frozen,
+            json,
         } => {
             let shown = cmd::roadmap_cmds::shown_states(*all, *todo, *done, *issue, *reviewed);
-            cmd::archive_cmds::run_list(&cwd, &schema, kind.as_deref(), &shown, *include_frozen)?
+            cmd::archive_cmds::run_list(
+                &cwd,
+                &schema,
+                kind.as_deref(),
+                &shown,
+                *include_frozen,
+                *json,
+            )?
         }
         Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,
         Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd)?,

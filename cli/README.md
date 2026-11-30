@@ -52,6 +52,7 @@ Everything the Python CLI did, plus:
 | `archive` | Moves closed task trees to `ROADMAP_ARCHIVE.md` and old ledger entries to `STATE_ARCHIVE.json`. Ids stay monotonic (the next-id scan reads the archive). |
 | `require --min X.Y.Z` | Skill/binary drift guard: a stale binary fails loudly instead of silently missing a subcommand. |
 | `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |
+| `list/show/commits --json` | Machine-readable views for orchestrators, editor plugins and CI. `list` returns tasks + typed entries; `show --files` returns add/delete counts; `commits` returns hash/subject. |
 
 ### Optional schema keys
 

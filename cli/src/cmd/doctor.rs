@@ -209,6 +209,46 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
             rows.len(),
             rows.len() - open
         ));
+
+        // Review doc state must agree with the task row it belongs to.
+        let mut review_mismatches = Vec::new();
+        for row in &rows {
+            let rel = format!("review/R_{}.md", row.id.replace('.', "_"));
+            let path = root.join(&rel);
+            let Some(state) = frontmatter::read_meta(&path)
+                .ok()
+                .and_then(|meta| frontmatter::get(&meta, "state").map(str::to_string))
+            else {
+                if row.status() == "reviewed" {
+                    review_mismatches.push(format!("{}: reviewed but {rel} is missing", row.id));
+                }
+                continue;
+            };
+            let mismatch = match (row.status(), state.as_str()) {
+                ("reviewed", s) if s != "ok" => Some(format!("reviewed but review state is {s}")),
+                ("issue", s) if s != "issues" => Some(format!("issue but review state is {s}")),
+                (s, "issues") if s != "issue" => {
+                    Some(format!("review state is issues but task is {s}"))
+                }
+                ("issue", "ok") => Some("review is ok but task is issue".to_string()),
+                _ => None,
+            };
+            if let Some(msg) = mismatch {
+                review_mismatches.push(format!("{}: {msg}", row.id));
+            }
+        }
+        if !review_mismatches.is_empty() {
+            if verbose {
+                for m in &review_mismatches {
+                    report.warn(format!("review/task mismatch — {m}"));
+                }
+            } else {
+                report.warn(format!(
+                    "{} task/review state mismatch(es) (--verbose lists them)",
+                    review_mismatches.len()
+                ));
+            }
+        }
         if verbose {
             for id in &parents_all_closed {
                 report.warn(format!(
@@ -371,7 +411,27 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         }
     }
 
-    // 6. CHANGES.md backlog: too many un-compacted lines means sync never ran.
+    // 6. Orientation map budget: it is a fast path, not a second overview doc.
+    let mut maps = Vec::new();
+    for name in ["ARCH_MAP.md", "ORIENT.md"] {
+        let path = root.join("codebase").join(name);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let lines = text.lines().count();
+            maps.push((name, lines));
+            if lines > 120 {
+                report.warn(format!(
+                    "codebase/{name} is {lines} lines (budget 120); trim it or move detail into module docs"
+                ));
+            }
+        }
+    }
+    if maps.len() > 1 {
+        report.warn(
+            "both codebase/ARCH_MAP.md and codebase/ORIENT.md exist; agents read only the first one",
+        );
+    }
+
+    // 7. CHANGES.md backlog: too many un-compacted lines means sync never ran.
     let changes = root.join("detail").join("CHANGES.md");
     if let Ok(text) = std::fs::read_to_string(&changes) {
         let deltas = crate::cmd::codebase::parse_deltas(&text);
