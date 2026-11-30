@@ -86,7 +86,7 @@ the completeness gate.
   notice — can existing tests catch it?"*
 - Close the loop through the CLI: `w1mer set task <prev> --state reviewed`
   when clean; on findings `--state issue` and register each follow-up with
-  `w1mer new task --parent <prev> --section bug --title "..."`. Never
+  `w1mer new task --parent <prev> --title "..."`. Never
   hand-edit ROADMAP rows. Closing the last open child closes its parents
   automatically (and reopening one reopens them), so parent status stays
   consistent without extra bookkeeping.

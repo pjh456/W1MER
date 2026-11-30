@@ -136,6 +136,18 @@ fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     let section = args
         .section
         .map(str::to_string)
+        .or_else(|| {
+            // A child row belongs in its parent's section, so walk the parent
+            // and its ancestor prefixes until one resolves.
+            let mut id = args.parent?;
+            loop {
+                if let Some(s) = crate::roadmap::row_section(&text, id) {
+                    return Some(s);
+                }
+                let (ancestor, _) = id.rsplit_once('.')?;
+                id = ancestor;
+            }
+        })
         .or_else(|| schema.default_str("new", "section"))
         .or_else(|| crate::roadmap::first_section(&text))
         .unwrap_or_else(|| "perf".to_string());

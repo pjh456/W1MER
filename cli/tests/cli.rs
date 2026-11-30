@@ -488,6 +488,23 @@ fn next_skips_epics_with_open_children() {
 }
 
 #[test]
+fn child_task_inherits_parent_section() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "bug", "--title", "父任务"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子任务"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    let bug = road.find("<!-- w1mer:task:bug -->").expect("bug marker");
+    let feature = road
+        .find("<!-- w1mer:task:feature -->")
+        .expect("feature marker");
+    let child = road.find("| 01.1 |").expect("child row");
+    assert!(
+        bug < child && child < feature,
+        "child left its parent section:\n{road}"
+    );
+}
+
+#[test]
 fn open_batch_is_resumed_not_rescheduled() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
