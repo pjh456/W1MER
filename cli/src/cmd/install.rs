@@ -15,10 +15,31 @@ pub struct InstallArgs {
     pub link: bool,
     pub bin_dir: Option<String>,
     pub list_only: bool,
+    /// Explicit agent directory (project-scoped installs).
+    pub dir: Option<String>,
+    /// Show what would change without writing.
+    pub dry_run: bool,
 }
 
 fn all_hosts() -> [&'static str; 3] {
     ["opencode", "claude-code", "codex"]
+}
+
+/// Hosts that already have a config directory on this machine.
+fn detect_hosts() -> Vec<&'static str> {
+    let found: Vec<&'static str> = all_hosts()
+        .into_iter()
+        .filter(|h| {
+            host_dir(h)
+                .and_then(|d| d.parent().map(|p| p.exists()))
+                .unwrap_or(false)
+        })
+        .collect();
+    if found.is_empty() {
+        vec!["opencode"]
+    } else {
+        found
+    }
 }
 
 pub fn pick_bin_dir() -> Option<PathBuf> {
@@ -49,23 +70,30 @@ fn is_writable(dir: &Path) -> bool {
 }
 
 pub fn run(args: &InstallArgs) -> Result<()> {
-    let hosts: Vec<&str> = if args.host == "all" {
-        all_hosts().to_vec()
-    } else {
-        vec![args.host.as_str()]
+    let hosts: Vec<&str> = match args.host.as_str() {
+        "auto" => detect_hosts(),
+        "all" => all_hosts().to_vec(),
+        other => vec![other],
     };
     for h in &hosts {
         if !all_hosts().contains(h) {
             bail!(
-                "unknown host '{h}'. Known: {} or 'all'",
+                "unknown host '{h}'. Known: {} or 'all'/'auto'",
                 all_hosts().join(", ")
             );
         }
     }
+    if args.dir.is_some() && hosts.len() != 1 {
+        bail!(
+            "--dir requires exactly one host (got: {})",
+            hosts.join(", ")
+        );
+    }
 
     if args.list_only {
         for h in &hosts {
-            match host_dir(h) {
+            let dest = args.dir.clone().map(PathBuf::from).or_else(|| host_dir(h));
+            match dest {
                 Some(d) => println!("[{h}] {}  <- embedded agent definitions", d.display()),
                 None => println!("[{h}] (HOME unset; cannot resolve target)"),
             }
@@ -88,8 +116,38 @@ pub fn run(args: &InstallArgs) -> Result<()> {
     }
 
     for h in &hosts {
-        let dest =
-            host_dir(h).with_context(|| format!("cannot resolve the {h} agent directory"))?;
+        let dest = match &args.dir {
+            Some(dir) => PathBuf::from(dir),
+            None => {
+                host_dir(h).with_context(|| format!("cannot resolve the {h} agent directory"))?
+            }
+        };
+        if args.dry_run {
+            let mut changed = 0;
+            let mut same = 0;
+            for (host, rel, bytes) in assets::HOST_AGENTS {
+                if host != h {
+                    continue;
+                }
+                let path = dest.join(rel);
+                match std::fs::read(&path) {
+                    Ok(existing) if existing == *bytes => same += 1,
+                    Ok(_) => {
+                        changed += 1;
+                        println!("would update {}", path.display());
+                    }
+                    Err(_) => {
+                        changed += 1;
+                        println!("would create {}", path.display());
+                    }
+                }
+            }
+            println!(
+                "would install {changed} agent(s) into {} ({same} unchanged)",
+                dest.display()
+            );
+            continue;
+        }
         std::fs::create_dir_all(&dest)?;
         let mut n = 0;
         for (host, rel, bytes) in assets::HOST_AGENTS {

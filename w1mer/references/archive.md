@@ -12,7 +12,8 @@ indexes.
 
 ```sh
 w1mer init                       # scaffold the planning directory from templates
-w1mer install [--host opencode|claude-code|codex|all] [--link] [--bin-dir DIR]
+w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir DIR]
+                                  [--dir DIR] [--dry-run] [--list]
                                  # copy embedded agents + put this binary on PATH
 w1mer new <type> [--parent <id>] [--title "..."] [--doc "..." (task)]
                                   [--slug <text>] [--domain <d> (perf)]
@@ -47,7 +48,7 @@ w1mer defer <task>                 # increment a task's defer counter (it was sk
 w1mer re-rank                      # re-sort sections by (defer desc, id asc); closed rows sink
 w1mer build                      # regenerate all INDEX files
 w1mer delta -m <module> "..."    # append one architecture-impact delta (dedupes)
-w1mer sync [--apply]             # compact deltas into per-module codebase docs
+w1mer sync [--apply] [--json]   # compact deltas into per-module codebase docs
 w1mer gate [--phase batch_start|batch_end]   # run project gates on demand
 w1mer archive [--keep-recent N] [--dry-run]  # move closed rows and ledger entries out
 w1mer require --min <version>                # fail on a stale binary

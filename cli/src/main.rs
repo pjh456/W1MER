@@ -47,6 +47,12 @@ enum Cmd {
         bin_dir: Option<String>,
         #[arg(long = "list")]
         list_only: bool,
+        /// Explicit agent directory (project-scoped install, single host only)
+        #[arg(long)]
+        dir: Option<String>,
+        /// Print what would change without writing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Record the batch boundary commit (gates completeness)
     #[command(name = "batch-start")]
@@ -223,6 +229,8 @@ enum Cmd {
     Sync {
         #[arg(long)]
         apply: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Check archive/install health (read-only)
     Doctor {
@@ -283,6 +291,8 @@ fn real_main() -> Result<i32> {
             link,
             bin_dir,
             list_only,
+            dir,
+            dry_run,
         } => {
             cmd::install::run(&InstallArgs {
                 host: host.clone(),
@@ -290,6 +300,8 @@ fn real_main() -> Result<i32> {
                 link: *link,
                 bin_dir: bin_dir.clone(),
                 list_only: *list_only,
+                dir: dir.clone(),
+                dry_run: *dry_run,
             })?;
             return Ok(0);
         }
@@ -498,7 +510,7 @@ fn real_main() -> Result<i32> {
         Cmd::Delta { module, text } => {
             cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?
         }
-        Cmd::Sync { apply } => cmd::codebase::run_sync(&cwd, &schema, *apply)?,
+        Cmd::Sync { apply, json } => cmd::codebase::run_sync(&cwd, &schema, *apply, *json)?,
         Cmd::Doctor { json, verbose } => return cmd::doctor::run(&cwd, &schema, *json, *verbose),
         Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,
         Cmd::Require { .. } => unreachable!(),

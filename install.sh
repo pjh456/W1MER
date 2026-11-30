@@ -20,7 +20,7 @@ usage: install.sh [--version vX.Y.Z] [--bin-dir DIR] [--agents]
 
   --version   release tag to install (default: latest)
   --bin-dir   where to put the binary (default: ~/.local/bin)
-  --agents    after installing, run `w1mer install --host all --no-cli`
+  --agents    after installing, run `w1mer install --host auto --no-cli`
 EOF
 }
 
@@ -82,5 +82,5 @@ case ":$PATH:" in
 esac
 
 if [ "$AGENTS" = 1 ]; then
-  "$BIN_DIR/w1mer" install --host all --no-cli
+  "$BIN_DIR/w1mer" install --host auto --no-cli
 fi

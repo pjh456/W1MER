@@ -590,6 +590,43 @@ fn doctor_flags_review_mismatch_and_arch_map_budget() {
 }
 
 #[test]
+fn install_supports_project_dir_and_dry_run() {
+    let f = Fixture::new();
+    let dry = f.ok(&[
+        "install",
+        "--host",
+        "claude-code",
+        "--dir",
+        "agents",
+        "--no-cli",
+        "--dry-run",
+    ]);
+    assert!(dry.contains("would create"), "{dry}");
+    assert!(!f.exists("agents/w1mer-reviewer.md"));
+
+    f.ok(&[
+        "install",
+        "--host",
+        "claude-code",
+        "--dir",
+        "agents",
+        "--no-cli",
+    ]);
+    assert!(f.exists("agents/w1mer-reviewer.md"));
+    let again = f.ok(&[
+        "install",
+        "--host",
+        "claude-code",
+        "--dir",
+        "agents",
+        "--no-cli",
+        "--dry-run",
+    ]);
+    assert!(again.contains("0 agent(s)"), "{again}");
+    assert!(again.contains("5 unchanged"), "{again}");
+}
+
+#[test]
 fn delta_command_appends_and_dedupes() {
     let f = Fixture::new();
     f.ok(&["delta", "-m", "gc", "contract moved"]);
@@ -626,6 +663,9 @@ fn sync_clears_deltas_after_applying() {
     assert!(changes.contains("keep me"));
     let doc = f.read(".w1mer/codebase/oxide_x.md");
     assert!(doc.contains("## Compact"));
+    let idx = f.read(".w1mer/codebase/INDEX.md");
+    assert!(idx.contains("| oxide_x | oxide_x.md |"), "{idx}");
+    assert!(!idx.contains("| oxide_x | oxide_x.md | - |"), "{idx}");
     // A second apply is a no-op, not a duplicate merge.
     let again = f.ok(&["sync", "--apply"]);
     assert!(again.contains("no deltas"));

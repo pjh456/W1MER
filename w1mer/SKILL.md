@@ -220,12 +220,14 @@ orchestration work.
 `install` copies each host's agent definitions to its agent directory
 (opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,
 codex → `~/.codex/agents/`) and puts the `w1mer` binary on PATH
-(`--list` shows the targets without changing anything). After installing, run
-`w1mer doctor` inside the project: it checks agent-copy drift, CLI/PATH
-resolution, unresolved or duplicate ids, unindexed hand-written docs, the
-roadmap readiness backlog, and zombie ledger entries. Codex reads agents as
-TOML files and picks up the skill itself from `~/.agents/skills/`
-automatically.
+(`--list` shows the targets without changing anything). `--host auto` picks
+hosts whose config directory already exists; `--dir <dir> --host <one>`
+installs into a project-local agent directory instead (e.g. `.claude/agents`),
+and `--dry-run` previews creates/updates. After installing, run `w1mer doctor`
+inside the project: it checks agent-copy drift, CLI/PATH resolution, unresolved
+or duplicate ids, unindexed hand-written docs, the roadmap readiness backlog,
+and zombie ledger entries. Codex reads agents as TOML files and picks up the
+skill itself from `~/.agents/skills/` automatically.
 
 The shipped host files use the **OpenCode V2 `permissions:` list** (ordered,
 last matching rule wins). Readers deny build/test/format and git writes;

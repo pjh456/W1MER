@@ -78,5 +78,8 @@ A periodic compact (`w1mer sync --apply`, or reviewed by the orchestrator
 first) turns the accumulated notes into module-doc updates. Delta lines are
 tagged with their target module, e.g. `- [gc] contract X moved` (module
 names from `codebase/INDEX.md`). Untagged lines are listed as unassigned for
-manual triage. When a doc drifts too far to patch, re-map that module with
-one mapper (see `references/map-codebase.md`).
+manual triage. `sync --apply` keeps only the newest five `## Compact` blocks
+(older notes have already been folded in) and refreshes the module row's
+`last_sync` cell in `codebase/INDEX.md` with the current commit. When a doc
+drifts too far to patch, re-map that module with one mapper (see
+`references/map-codebase.md`).

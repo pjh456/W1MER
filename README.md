@@ -28,8 +28,11 @@ compiled in, so it works without Python and without the skill directory.
 `w1mer install` copies the agent definitions into each host's directory
 (opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,
 codex → `~/.codex/agents/`) and puts the binary on PATH; `--list` shows the
-targets without changing anything. On Windows, download the release zip and
-put `w1mer.exe` on PATH.
+targets without changing anything, `--host auto` picks hosts whose config
+directory already exists, and `--dir <dir> --host <one>` installs into a
+project-local agent directory (e.g. `.claude/agents`). `--dry-run` previews
+creates/updates. On Windows, download the release zip and put `w1mer.exe` on
+PATH.
 
 Core commands:
 

@@ -9,10 +9,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::frontmatter;
+use crate::git::Git;
 use crate::schema::Schema;
 use crate::util::{today_iso, write_atomic, PLANNING_DIR};
 
-pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
+pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<()> {
     let _ = schema;
     let root = cwd.join(PLANNING_DIR);
     let changes = root.join("detail").join("CHANGES.md");
@@ -23,7 +24,16 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
     let (meta, body) = frontmatter::read(&changes)?;
     let deltas = parse_deltas(&body);
     if deltas.is_empty() {
-        println!("no deltas in detail/CHANGES.md");
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &serde_json::json!({"modules": {}, "unassigned": []})
+                )?
+            );
+        } else {
+            println!("no deltas in detail/CHANGES.md");
+        }
         return Ok(());
     }
     let modules = codebase_modules(cwd);
@@ -42,6 +52,16 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
         }
     }
     if !apply {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "modules": tagged,
+                    "unassigned": unassigned,
+                }))?
+            );
+            return Ok(());
+        }
         for m in &modules {
             if let Some(items) = tagged.get(m) {
                 println!("-> {m}.md");
@@ -60,6 +80,12 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
         return Ok(());
     }
     let today = today_iso();
+    let git = Git::new(cwd);
+    let stamp = git
+        .head()
+        .map(|h| git.short(&h))
+        .unwrap_or_else(|_| today.clone());
+    let mut applied: BTreeMap<String, usize> = BTreeMap::new();
     for m in &modules {
         let Some(items) = tagged.get(m) else { continue };
         let path = root.join("codebase").join(format!("{m}.md"));
@@ -68,17 +94,77 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
         }
         let text = std::fs::read_to_string(&path)?;
         let block: Vec<String> = items.iter().map(|t| format!("- {t}")).collect();
-        let text = format!(
-            "{}\n\n## Compact {today}\n\n{}\n",
-            text.trim_end(),
-            block.join("\n")
-        );
+        let text = append_compact(&text, &today, &block);
         write_atomic(&path, &text)?;
-        println!("updated {m}.md  (+{} deltas)", items.len());
+        applied.insert(m.clone(), items.len());
+        if !json {
+            println!("updated {m}.md  (+{} deltas)", items.len());
+        }
     }
+    update_last_sync(cwd, &modules, &stamp)?;
     let cleared = clear_deltas(&body);
     frontmatter::write(&changes, &meta, &cleared)?;
-    println!("cleared detail/CHANGES.md");
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "applied": applied,
+                "cleared": true,
+                "last_sync": stamp,
+            }))?
+        );
+    } else {
+        println!("cleared detail/CHANGES.md");
+        println!("codebase/INDEX.md last_sync -> {stamp}");
+    }
+    Ok(())
+}
+
+/// Append a compact block and keep only the newest five; older notes have
+/// already been folded into the stable doc and would otherwise grow forever.
+fn append_compact(text: &str, date: &str, block: &[String]) -> String {
+    let mut out = format!(
+        "{}\n\n## Compact {date}\n\n{}\n",
+        text.trim_end(),
+        block.join("\n")
+    );
+    let heads: Vec<usize> = out.match_indices("\n## Compact ").map(|(i, _)| i).collect();
+    if heads.len() > 5 {
+        let first = heads[0];
+        let keep = heads[heads.len() - 5];
+        out = format!("{}\n\n{}", out[..first].trim_end(), &out[keep + 1..]);
+    }
+    out
+}
+
+/// Refresh the `last_sync` cell for the modules just compacted.
+fn update_last_sync(cwd: &Path, modules: &[String], stamp: &str) -> Result<()> {
+    let path = cwd.join(PLANNING_DIR).join("codebase").join("INDEX.md");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('|') && t.ends_with('|') {
+            let mut cells: Vec<&str> = t[1..t.len() - 1].split('|').map(str::trim).collect();
+            if cells.len() >= 4
+                && cells[0] != "module"
+                && !cells[0].chars().all(|c| c == '-')
+                && modules.iter().any(|m| m == cells[0])
+            {
+                cells[2] = stamp;
+                out.push(format!("| {} |", cells.join(" | ")));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    let mut rendered = out.join("\n");
+    if text.ends_with('\n') && !rendered.ends_with('\n') {
+        rendered.push('\n');
+    }
+    write_atomic(&path, &rendered)?;
     Ok(())
 }
 
@@ -282,5 +368,16 @@ mod tests {
         assert!(!two.contains("- (empty)"));
         assert!(two.trim_end().ends_with("keep"));
         assert_eq!(parse_deltas(&two).len(), 2);
+    }
+
+    #[test]
+    fn append_compact_keeps_the_newest_five_blocks() {
+        let mut text = String::from("# module\n");
+        for i in 0..6 {
+            text = append_compact(&text, "2026-01-01", &[format!("- old {i}")]);
+        }
+        assert_eq!(text.matches("## Compact ").count(), 5);
+        assert!(!text.contains("- old 0"));
+        assert!(text.contains("- old 5"));
     }
 }

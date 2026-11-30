@@ -26,6 +26,8 @@ Or build from source:
 ```sh
 cargo install --path cli --locked
 w1mer install --host all          # copy embedded agents + put this binary on PATH
+w1mer install --host auto --dry-run   # only hosts already configured; preview
+w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 ```
 
 ## Commands
