@@ -40,7 +40,7 @@ w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
                                                  [--lines A:B] [--json]
                                    # falls back to STATE_ARCHIVE.json for old tasks
 w1mer commits <task> [--json]                # commits in base..end (archive-aware)
-w1mer next [--json]                          # scheduling table for the next batch
+w1mer next [--json]                          # main table, or sub target+batch id
 w1mer status [--json]                        # current batch state + completeness
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--json]
                                     # task default: todo+issue

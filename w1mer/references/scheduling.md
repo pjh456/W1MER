@@ -54,9 +54,14 @@ the protocol intact when the orchestrator is compacted mid-run.
   `batch-start` close it). `batch-end` runs `schema.gates.batch_end` first and
   refuses to record `end` while the source tree is dirty.
 - `w1mer next [--json]` prints the whole scheduling decision: `resume` when a
-  batch is still open, `sub` when the previous task's review ended in
-  `issue` (target = fixer), otherwise `main` with reviewer / implementer /
-  explorer ids, section, defer count and whether a plan doc exists.
+  batch is still open; `sub` when any open leaf is in `issue` — it prints the
+  repair `target`, a fresh ledger `batch` id (`01.1`, `01.2`, ...) and the
+  `fixer`, with reviewer / implementer / explorer explicitly null; otherwise
+  `main` with reviewer / implementer / explorer ids, section, defer count and
+  whether a plan doc exists.
+- `batch-start` refuses to reopen a closed id or to change an existing task's
+  recorded batch type. A repair always gets a fresh sub-id from `next`;
+  `ensure` keeps the recorded type and warns if the caller asked for another.
 - `w1mer status` when in doubt about where the batch is.
 
 **Sub-agents** (reviewer / implementer / explorer / fixer):
@@ -103,8 +108,10 @@ implementer's in-flight edits are invisible to them.
    id asc); closed rows sink with defer reset.
 2. Re-prioritize where judgment is needed: `w1mer set task <id> --section
    <s>` (backlog graduation, kind correction).
-3. `w1mer next` — read the reviewer / implementer / explorer table (or
-   `resume`). Use its ids verbatim instead of re-deriving them.
+3. `w1mer next` — read the decision table (or `resume`). In `main` mode use
+   the implementer id for `batch-start`; in `sub` mode pass the printed
+   `batch` id to `batch-start <batch> --type sub`. Use its ids verbatim
+   instead of re-deriving them.
 4. If the orchestrator skips an open task, record it:
    `w1mer defer <id>` — every skip is a promotion step at the next
    `re-rank`, so a task cannot be deferred forever.

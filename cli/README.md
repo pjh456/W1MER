@@ -43,7 +43,7 @@ Everything the Python CLI did, plus:
 
 | Command | Why |
 |---|---|
-| `next [--json]` | Prints the reviewer / implementer / explorer table, or `resume` if a batch is open. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
+| `next [--json]` | Prints the scheduling decision. `resume` if a batch is open; `sub` with a repair target plus a fresh ledger `batch` id and fixer when an issue leaf exists (reviewer/implementer/explorer null); otherwise the main reviewer / implementer / explorer table. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
 | `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
 | `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
 | `show --files / --all-files / --lines / show_exclude` | Protects the reviewer's read budget: lists changed paths, hides lockfiles/generated blobs by default (`--all-files` to see them), and slices a file to `A:B`. |

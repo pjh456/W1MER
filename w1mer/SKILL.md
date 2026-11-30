@@ -94,10 +94,11 @@ intact when the orchestrator is compacted):
   from the diff by default.
 - **Batch boundary ritual**: `w1mer doctor` → `w1mer re-rank` → re-prioritize
   where judgment is needed (`set task <id> --section <s>`) → `w1mer next`
-  (prints the reviewer / implementer / explorer table, or `resume` if a batch
-  is still open) → `w1mer batch-start <implementer task>`. Skipped open tasks
-  are recorded with `w1mer defer <id>` — every skip is a promotion step, so
-  nothing defers forever.
+  (main: reviewer / implementer / explorer table; sub: repair `target`, fresh
+  ledger `batch` id and `fixer`; `resume` if a batch is still open) →
+  `w1mer batch-start <implementer task>` (or `<batch> --type sub`). Skipped
+  open tasks are recorded with `w1mer defer <id>` — every skip is a promotion
+  step, so nothing defers forever.
 
 Full protocol in `references/scheduling.md` (Batch lifecycle).
 

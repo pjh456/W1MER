@@ -77,6 +77,23 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
 
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
+    if let Some(entry) = st.tasks.get(args.task) {
+        if entry.end.is_some() {
+            bail!(
+                "task {} is already closed (end set); repair it via a new sub-id instead",
+                args.task
+            );
+        }
+        if entry.kind != args.kind {
+            bail!(
+                "task {} is already recorded as a {} batch; requested {} — \
+                 use the recorded type, or repair it via a new sub-id",
+                args.task,
+                entry.kind.as_str(),
+                args.kind.as_str()
+            );
+        }
+    }
     // The gate runs inside start_task and may refuse; only persist on success.
     state::start_task(&mut st, args.task, args.kind, &head, true)?;
     state::save_locked(cwd, &mut st)?;
@@ -175,6 +192,23 @@ pub fn run_ensure(cwd: &Path, args: &StartArgs<'_>) -> Result<()> {
     let head = git.head()?;
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
+    if let Some(entry) = st.tasks.get(args.task) {
+        if entry.end.is_some() {
+            bail!(
+                "task {} is already closed (end set); it cannot be rejoined",
+                args.task
+            );
+        }
+        if entry.kind != args.kind {
+            eprintln!(
+                "warning: ensure {} requested type {}, but STATE.json records {}; \
+                 keeping the recorded type",
+                args.task,
+                args.kind.as_str(),
+                entry.kind.as_str()
+            );
+        }
+    }
     state::start_task(&mut st, args.task, args.kind, &head, false)?;
     state::save_locked(cwd, &mut st)?;
     println!(

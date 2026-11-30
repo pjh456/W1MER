@@ -138,6 +138,37 @@ fn batch_lifecycle_and_gate() {
 }
 
 #[test]
+fn batch_start_rejects_type_mismatch_and_closed_reuse() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    let err = f.fail(&["batch-start", "01", "--type", "sub", "--allow-dirty"]);
+    assert!(err.contains("already recorded as a main batch"), "{err}");
+
+    full_batch(&f, "01", "main");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+    let err = f.fail(&["batch-start", "01", "--allow-dirty"]);
+    assert!(err.contains("already closed"), "{err}");
+    let err = f.fail(&["ensure", "01"]);
+    assert!(err.contains("already closed"), "{err}");
+}
+
+#[test]
+fn ensure_warns_when_the_recorded_type_wins() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    let out = f.run(&["ensure", "01", "--type", "sub"]);
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("keeping the recorded type"), "{err}");
+    let status = f.ok(&["status"]);
+    assert!(status.contains("type=main"), "{status}");
+}
+
+#[test]
 fn fixer_can_deliver_a_main_batch() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
@@ -259,7 +290,42 @@ fn next_json_sub_fixer_targets_the_reviewed_task() {
     assert_eq!(json["mode"], "sub");
     assert_eq!(json["target"], "01");
     assert_eq!(json["implementer"], serde_json::Value::Null);
+    assert_eq!(json["reviewer"], serde_json::Value::Null);
+    assert_eq!(json["explorer"], serde_json::Value::Null);
+    assert_eq!(json["batch"], "01.1");
     assert_eq!(json["fixer"]["task"], "01", "{json}");
+    assert_eq!(json["fixer"]["review_doc"], "review/R_01.md");
+
+    // The emitted batch id is actually usable for a repair round.
+    f.ok(&["batch-start", "01.1", "--type", "sub", "--allow-dirty"]);
+    f.ok(&["role-join", "01.1", "fixer"]);
+}
+
+#[test]
+fn sub_mode_repairs_an_older_issue_task() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "第一"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "第二"]);
+    full_batch(&f, "01", "main");
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+
+    full_batch(&f, "02", "main");
+    f.ok(&["set", "task", "02", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: two"]);
+    f.ok(&["batch-end", "02"]);
+
+    // The reviewer of batch 02 flags task 01; `prev` is still the clean task 02.
+    f.ok(&["set", "task", "01", "--state", "issue"]);
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "sub", "{json}");
+    assert_eq!(json["target"], "01", "{json}");
+    assert_eq!(json["batch"], "01.1", "{json}");
+    assert_eq!(json["fixer"]["task"], "01", "{json}");
+    assert_eq!(json["reviewer"], serde_json::Value::Null);
 }
 
 #[test]
@@ -624,6 +690,19 @@ fn install_supports_project_dir_and_dry_run() {
     ]);
     assert!(again.contains("0 agent(s)"), "{again}");
     assert!(again.contains("5 unchanged"), "{again}");
+}
+
+#[test]
+fn doctor_flags_closed_parent_with_open_child() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子"]);
+    f.ok(&["set", "task", "01", "--state", "done", "--no-auto-close"]);
+    let out = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        out.contains("parent 01 is closed but has open descendants"),
+        "{out}"
+    );
 }
 
 #[test]

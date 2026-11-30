@@ -189,6 +189,20 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                 parents_all_closed.push(row.id.clone());
             }
         }
+        // The other direction: a closed parent must not have open descendants.
+        let mut closed_with_open_kids = Vec::new();
+        for row in &rows {
+            if row.is_open_in(open_states) {
+                continue;
+            }
+            let prefix = format!("{}.", row.id);
+            if by_id
+                .iter()
+                .any(|(id, kid)| id.starts_with(&prefix) && kid.is_open_in(open_states))
+            {
+                closed_with_open_kids.push(row.id.clone());
+            }
+        }
         let mut missing_docs = Vec::new();
         let mut label_docs = Vec::new();
         let mut no_card = Vec::new();
@@ -255,6 +269,9 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                     "parent {id} is open but all descendants are closed"
                 ));
             }
+            for id in &closed_with_open_kids {
+                report.warn(format!("parent {id} is closed but has open descendants"));
+            }
             for (id, d) in &missing_docs {
                 report.warn(format!("{id} Doc points at a missing file {d}"));
             }
@@ -269,6 +286,12 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                 report.warn(format!(
                     "{} parent task(s) are open while all descendants are closed (--verbose lists them)",
                     parents_all_closed.len()
+                ));
+            }
+            if !closed_with_open_kids.is_empty() {
+                report.warn(format!(
+                    "{} parent task(s) are closed while descendants are open (--verbose lists them)",
+                    closed_with_open_kids.len()
                 ));
             }
             if !missing_docs.is_empty() || !label_docs.is_empty() || !no_card.is_empty() {
