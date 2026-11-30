@@ -530,6 +530,22 @@ fn real_main() -> Result<i32> {
 }
 
 fn main() {
+    // `w1mer list | head` closes stdout early; the print macros then panic
+    // with Broken pipe. Match the Python CLI and exit quietly instead.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let broken_pipe = [
+            info.payload().downcast_ref::<&str>().copied(),
+            info.payload().downcast_ref::<String>().map(String::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|msg| msg.contains("Broken pipe"));
+        if broken_pipe {
+            std::process::exit(0);
+        }
+        default_hook(info);
+    }));
     match real_main() {
         Ok(code) => std::process::exit(code),
         Err(e) => {
