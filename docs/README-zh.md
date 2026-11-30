@@ -172,11 +172,13 @@ W1MER/
 ├── .github/workflows/  # CLI 检查 + 跨平台 Release
 └── w1mer/              # skill 包（宿主 Agent + 文档 + 模板）
     ├── SKILL.md        #   skill 入口（Anthropic Agent Skills 格式）
+    ├── roles/          #   角色提示词唯一源（single source of truth）
     ├── references/     #   角色 / 调度 / 归档 / codebase / 映射规范
     ├── templates/      #   .w1mer/ 脚手架 + schema.yaml 注册表（编译进二进制）
-    ├── scripts/        #   w1mer.py — 参考实现 / 回退方案
+    ├── scripts/        #   w1mer.py 参考实现 + gen_hosts.py 生成器
     ├── tests/          #   黑盒套件（同时作为 Rust 对拍套件）
-    └── hosts/          #   宿主特定的 agent 定义（编译进二进制）
+    └── hosts/          #   生成的宿主 agent 定义（编译进二进制）
+        ├── agents.json #     角色元数据 + OpenCode 权限块
         ├── opencode/   #     .md agent → ~/.config/opencode/agents/
         ├── claude-code/ #    .md agent → ~/.claude/agents/
         └── codex/      #     .toml agent → ~/.codex/agents/

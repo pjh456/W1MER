@@ -5,10 +5,16 @@ on:
     branches: [main]
     paths:
       - "cli/**"
+      - "w1mer/roles/**"
+      - "w1mer/hosts/**"
+      - "w1mer/scripts/gen_hosts.py"
       - ".github/workflows/cli.yml"
   pull_request:
     paths:
       - "cli/**"
+      - "w1mer/roles/**"
+      - "w1mer/hosts/**"
+      - "w1mer/scripts/gen_hosts.py"
       - ".github/workflows/cli.yml"
 
 permissions:
@@ -18,6 +24,14 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  hosts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host agent definitions match w1mer/roles
+        run: python3 w1mer/scripts/gen_hosts.py --check
+
   fmt:
     runs-on: ubuntu-latest
     timeout-minutes: 10

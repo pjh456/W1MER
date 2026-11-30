@@ -2,6 +2,8 @@
 
 Four agent roles, one of each in a main batch. Capabilities below are the
 contract; host adapters (`hosts/`) map them to the host's agent mechanism.
+The role prompts live in `roles/<role>.md`; the host files are generated from
+them by `scripts/gen_hosts.py` (never hand-edit the generated copies).
 
 ## Role table
 

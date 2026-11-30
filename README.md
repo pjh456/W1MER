@@ -240,11 +240,13 @@ W1MER/
 ├── .github/workflows/  # CLI checks + cross-platform Release
 └── w1mer/              # the skill package (host agents + docs + templates)
     ├── SKILL.md        #   skill entry (Anthropic Agent Skills format)
+    ├── roles/          #   canonical role prompts (single source of truth)
     ├── references/     #   roles / scheduling / archive / codebase / mapping specs
     ├── templates/      #   .w1mer/ scaffold + schema.yaml registry (embedded in the binary)
-    ├── scripts/        #   w1mer.py — reference implementation / fallback
+    ├── scripts/        #   w1mer.py reference CLI + gen_hosts.py renderer
     ├── tests/          #   black-box suite (also used as Rust parity harness)
-    └── hosts/          #   host-specific agent definitions (embedded in the binary)
+    └── hosts/          #   generated host agent definitions (embedded in the binary)
+        ├── agents.json #     per-role metadata + OpenCode permission blocks
         ├── opencode/   #     .md agents → ~/.config/opencode/agents/
         ├── claude-code/ #    .md agents → ~/.claude/agents/
         └── codex/      #     .toml agents → ~/.codex/agents/
