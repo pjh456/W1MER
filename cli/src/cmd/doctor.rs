@@ -114,6 +114,40 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
                 }
             }
         }
+        // Zombie ledger entries: `batch-end` only closes the current task and
+        // agents may not hand-edit STATE.json, so without this there is no CLI
+        // path back to a consistent ledger.
+        let sp = state_path(cwd);
+        if sp.exists() {
+            let mut st = crate::state::load(cwd)?;
+            let current = st.current.clone();
+            let mut closed = 0usize;
+            for (id, entry) in st.tasks.iter_mut() {
+                if entry.end.is_some() || Some(id.as_str()) == current.as_deref() {
+                    continue;
+                }
+                entry.end = entry
+                    .base
+                    .clone()
+                    .or_else(|| crate::git::Git::new(cwd).head().ok())
+                    .or_else(|| Some(String::new()));
+                entry.ended = Some(crate::util::now_iso());
+                entry.annotate_delivery();
+                if entry.delivered_by.is_none() {
+                    entry.delivered_by = Some("incomplete".into());
+                }
+                closed += 1;
+            }
+            if closed > 0 {
+                crate::state::save_locked(cwd, &mut st)?;
+                if !json {
+                    println!(
+                        "doctor --fix: closed {closed} unclosed non-current STATE.json entr{}",
+                        if closed == 1 { "y" } else { "ies" }
+                    );
+                }
+            }
+        }
         if json {
             crate::cmd::build::build_inner_quiet(cwd, schema)?;
         } else {

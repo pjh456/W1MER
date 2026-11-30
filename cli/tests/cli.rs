@@ -996,6 +996,52 @@ fn doctor_fix_repairs_parent_contradictions_and_rebuilds_indexes() {
 }
 
 #[test]
+fn doctor_fix_closes_zombie_state_entries() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+
+    // Manufacture a zombie: a non-current task with no end. `batch-end`
+    // refuses it and agents may not hand-edit STATE.json, so only doctor --fix
+    // can close it.
+    let mut state: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    state["tasks"]["99"] = serde_json::json!({
+        "type": "main",
+        "base": "deadbeef",
+        "roles": {"reviewer": {"joined": true, "at": "x"}},
+    });
+    f.write(
+        ".w1mer/STATE.json",
+        &serde_json::to_string_pretty(&state).unwrap(),
+    );
+
+    let before = f.ok(&["doctor"]);
+    assert!(
+        before.contains("1 unclosed non-current entry: 99"),
+        "{before}"
+    );
+
+    let fixed = f.ok(&["doctor", "--fix"]);
+    assert!(
+        fixed.contains("closed 1 unclosed non-current STATE.json entry"),
+        "{fixed}"
+    );
+
+    let after = f.ok(&["doctor"]);
+    assert!(!after.contains("unclosed non-current"), "{after}");
+
+    let repaired: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    assert!(
+        repaired["tasks"]["99"]["end"].as_str().is_some(),
+        "zombie end was not set: {repaired}"
+    );
+    assert_eq!(
+        repaired["tasks"]["99"]["delivered_by"].as_str(),
+        Some("incomplete")
+    );
+}
+
+#[test]
 fn delta_command_appends_and_dedupes() {
     let f = Fixture::new();
     f.ok(&["delta", "-m", "gc", "contract moved"]);
