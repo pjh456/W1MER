@@ -73,7 +73,7 @@ the protocol intact when the orchestrator is compacted mid-run.
 
 **Completeness gate**: `batch-start` refuses to leave a task whose expected
 roles did not all `role-join` (main: reviewer, implementer, explorer; sub:
-reviewer, fixer). This is what makes a dropped implementer *visible*: the next
+fixer). This is what makes a dropped implementer *visible*: the next
 `batch-start` blocks with `INCOMPLETE (missing roles: implementer)`. The only
 way past an incomplete task is a repair sub-batch on its sub-id (`05` →
 `05.1`), which the gate allows.
