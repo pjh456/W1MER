@@ -46,3 +46,24 @@ types:
 #     register_if_missing: true   # `set task` auto-registers a missing ROADMAP row
 #   new:
 #     section: perf
+
+# Skill/binary drift guard: `w1mer doctor` errors when the running binary is
+# older than this. The skill and the binary are distributed separately.
+min_cli: "0.2.0"
+
+# Project boundary gates. When declared, `batch-start` / `batch-end` run them
+# in order and refuse to cross the boundary on failure. `w1mer gate` runs them
+# on demand. Uncomment and adapt:
+# gates:
+#   batch_start:
+#     - "bash scripts/check_docs.sh"
+#   batch_end:
+#     - "bash scripts/check_docs.sh"
+#     - "python3 .w1mer/scripts/check_roadmap.py --quiet"
+
+# Files hidden from `w1mer show` (lockfiles, generated blobs). `--all-files`
+# shows them anyway.
+# show_exclude: ["Cargo.lock", "*.lock", "benchmark_baseline.json"]
+
+# Sections that `list` / `next` skip unless `--include-frozen` is passed.
+# frozen_sections: [isolation, api]

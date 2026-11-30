@@ -47,8 +47,16 @@ the protocol intact when the orchestrator is compacted mid-run.
 
 - Before launching a batch: `w1mer batch-start <task> [--type sub]` — records
   the base commit, closes the previous task, and gates completeness (below).
+  It also refuses a dirty source tree and runs `schema.gates.batch_start`, so
+  a boundary never crosses half-committed work. `--allow-dirty` /
+  `--skip-gates` exist only for interrupted-batch recovery.
 - After the batch's commits: `w1mer batch-end <task>` (or let the next
-  `batch-start` close it).
+  `batch-start` close it). `batch-end` runs `schema.gates.batch_end` first and
+  refuses to record `end` while the source tree is dirty.
+- `w1mer next [--json]` prints the whole scheduling decision: `resume` when a
+  batch is still open, `sub` when the previous task's review ended in
+  `issue` (target = fixer), otherwise `main` with reviewer / implementer /
+  explorer ids, section, defer count and whether a plan doc exists.
 - `w1mer status` when in doubt about where the batch is.
 
 **Sub-agents** (reviewer / implementer / explorer / fixer):
@@ -88,16 +96,21 @@ implementer's in-flight edits are invisible to them.
 `batch-start`):
 
 0. `w1mer doctor` — archive/install health: unresolved or duplicate ids,
-   unindexed hand-written docs, stale agent copies, CLI/PATH drift. Fix
-   warnings that matter; legacy docs can be adopted one by one.
+   unindexed hand-written docs, stale agent copies, roadmap readiness
+   backlog, zombie ledger entries. Fix warnings that matter; legacy docs can
+   be adopted one by one (`--verbose` lists every finding).
 1. `w1mer re-rank` — deterministic: re-sorts each section by (defer desc,
    id asc); closed rows sink with defer reset.
 2. Re-prioritize where judgment is needed: `w1mer set task <id> --section
    <s>` (backlog graduation, kind correction).
-3. Pick the `*` row from `w1mer list` — the top open task.
-4. If the orchestrator skips an open task instead, record it:
+3. `w1mer next` — read the reviewer / implementer / explorer table (or
+   `resume`). Use its ids verbatim instead of re-deriving them.
+4. If the orchestrator skips an open task, record it:
    `w1mer defer <id>` — every skip is a promotion step at the next
    `re-rank`, so a task cannot be deferred forever.
+5. `w1mer archive` occasionally (e.g. when `doctor` reports a large ledger or
+   a long closed tail) — keeps `ROADMAP.md`/`STATE.json` small. Ids are never
+   reused: the next-id scan reads the archive too.
 
 ## Interrupt recovery
 

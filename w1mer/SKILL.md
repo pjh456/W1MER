@@ -81,12 +81,23 @@ intact when the orchestrator is compacted):
   A main batch may still be **finished by a fixer**; `role-join <task> fixer`
   is accepted and `batch-end` records `delivered_by: fixer` (warning, not a
   failure).
+- Batch boundaries are also **working-tree boundaries**: `batch-start` and
+  `batch-end` refuse a dirty tree unless `--allow-dirty`, so `end` never points
+  at a commit older than the work. `ensure` deliberately has no such check —
+  readers join while the implementer is still editing. If `schema.yaml`
+  declares `gates:`, the CLI runs them in order and refuses to close on
+  failure; `--skip-gates` is the emergency exit.
 - `w1mer show <task>` reads the committed diff / file content at an endpoint
   from git objects, so readers never see the implementer's in-flight edits.
+  `--files` lists the changed paths with add/delete counts, `--lines A:B`
+  slices a file, and `schema.show_exclude` hides lockfiles and generated blobs
+  from the diff by default.
 - **Batch boundary ritual**: `w1mer doctor` → `w1mer re-rank` → re-prioritize
-  where judgment is needed (`set task <id> --section <s>`) → pick the `*` row
-  from `w1mer list`; skipped open tasks are recorded with `w1mer defer <id>` —
-  every skip is a promotion step, so nothing defers forever.
+  where judgment is needed (`set task <id> --section <s>`) → `w1mer next`
+  (prints the reviewer / implementer / explorer table, or `resume` if a batch
+  is still open) → `w1mer batch-start <implementer task>`. Skipped open tasks
+  are recorded with `w1mer defer <id>` — every skip is a promotion step, so
+  nothing defers forever.
 
 Full protocol in `references/scheduling.md` (Batch lifecycle).
 
@@ -108,16 +119,22 @@ by hand-editing indexes:
 w1mer init                    # scaffold the planning directory
 w1mer new <type> [--parent <id>] [--title "..."]   # create an entry
 w1mer adopt <type> <path> [--task <id>] [--dry-run] # adopt a hand-written doc
-w1mer doctor                  # read-only archive/install health check
+w1mer doctor [--verbose]      # read-only archive/install health check
 w1mer set <type> <id> --state <state>              # update state
-w1mer batch-start <task>     # record batch boundary (STATE.json)
-w1mer show <task>            # committed diff / file at an endpoint
+w1mer batch-start <task> [--allow-dirty] [--skip-gates]
+w1mer batch-end <task> [--allow-dirty] [--skip-gates]
+w1mer show <task> [--files] [--file <p> --lines A:B]   # committed diff / file slice
+w1mer commits <task>          # every commit in base..end
+w1mer next [--json]           # reviewer / implementer / explorer for the next batch
+w1mer status [--json]
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
-                                       # task default: todo+issue
 w1mer defer <task>                # a task was skipped (promotion step)
 w1mer re-rank                     # re-sort sections by (defer desc, id asc)
 w1mer build                                        # regenerate all INDEX files
 w1mer sync [--apply]                               # compact deltas into per-module codebase docs
+w1mer gate [--phase batch_start|batch_end]         # run project-declared gates on demand
+w1mer archive [--keep-recent N] [--dry-run]        # move closed rows/ledger out of the hot files
+w1mer require --min <version>                      # fail on a stale binary
 ```
 
 The type registry lives in `.w1mer/schema.yaml` (directory, file-naming pattern,
@@ -177,18 +194,33 @@ codex), shipped inside the skill. Install the skill (e.g. `npx skills add
 agents and the CLI:
 
 ```sh
-python3 <skill-dir>/scripts/w1mer.py install [--host opencode|claude-code|codex|all]
-                                            [--link] [--bin-dir <dir>]
+# Prebuilt binary (recommended): download the release for your platform,
+# then install agents + put the binary on PATH
+w1mer install [--host opencode|claude-code|codex|all] [--link] [--bin-dir <dir>]
+
+# Or build from source
+cargo install --path cli --locked
 ```
+
+The CLI is a self-contained Rust binary: the templates and host agent
+definitions above are compiled in, so `init` and `install` need no skill
+directory and no Python. `scripts/w1mer.py` is kept as a reference
+implementation and fallback.
+
+**Skill/binary drift**: the skill text and the binary are distributed
+separately, so at session start run `w1mer require --min <version from this
+skill>`; an `unknown command` error or a failing `require` means the installed
+binary is stale and must be upgraded before doing any orchestration work.
 
 `install` copies each host's agent definitions to its agent directory
 (opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,
-codex → `~/.codex/agents/`) and puts a `w1mer` launcher on PATH (symlink the
-skill script with `--link`). `install --list` prints the target locations
-without changing anything. After installing, run `w1mer doctor` inside the
-project: it checks agent-copy drift, CLI/PATH resolution, unresolved or
-duplicate ids, and unindexed hand-written docs. Codex reads agents as TOML
-files and picks up the skill itself from `~/.agents/skills/` automatically.
+codex → `~/.codex/agents/`) and puts the `w1mer` binary on PATH
+(`--list` shows the targets without changing anything). After installing, run
+`w1mer doctor` inside the project: it checks agent-copy drift, CLI/PATH
+resolution, unresolved or duplicate ids, unindexed hand-written docs, the
+roadmap readiness backlog, and zombie ledger entries. Codex reads agents as
+TOML files and picks up the skill itself from `~/.agents/skills/`
+automatically.
 
 The shipped host files use the **OpenCode V2 `permissions:` list** (ordered,
 last matching rule wins). Readers deny build/test/format and git writes;

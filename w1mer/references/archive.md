@@ -21,25 +21,36 @@ w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
                                   [--domain <d>] [--state <s>]
                                   [--dry-run] [--no-build]
                                   # adopt a hand-written doc into the series
-w1mer doctor                      # read-only archive/install health check
+w1mer doctor [--verbose] [--json] # read-only archive/install health check
 w1mer set <type> <id> --state <state> [--effect "..." (task rows)]
                                    [--section <s> (task: move the row across
                                     sections — re-prioritization)]
                                    [--register-if-missing (task)
                                     --title "..." --doc "..." --section <s>]
-w1mer batch-start <task> [--type main|sub]  # record batch boundary, gate completeness
-w1mer batch-end <task>                       # close current task (end = HEAD)
+w1mer batch-start <task> [--type main|sub] [--allow-dirty] [--skip-gates]
+w1mer batch-end <task> [--allow-dirty] [--skip-gates]
 w1mer ensure <task> [--type main|sub]        # idempotent batch-start (subagent startup)
 w1mer role-join <task> <role>                # record role liveness
-w1mer show <task> [--stat] [--file <p> --at base|end]
-w1mer status                                 # current batch state + completeness
+w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
+                                                 [--lines A:B]
+w1mer commits <task>                         # commits in base..end
+w1mer next [--json]                          # scheduling table for the next batch
+w1mer status [--json]                        # current batch state + completeness
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
                                     # task default: todo+issue
 w1mer defer <task>                 # increment a task's defer counter (it was skipped)
 w1mer re-rank                      # re-sort sections by (defer desc, id asc); closed rows sink
 w1mer build                      # regenerate all INDEX files
 w1mer sync [--apply]             # compact deltas into per-module codebase docs
+w1mer gate [--phase batch_start|batch_end]   # run project gates on demand
+w1mer archive [--keep-recent N] [--dry-run]  # move closed rows and ledger entries out
+w1mer require --min <version>                # fail on a stale binary
 ```
+
+Projects can extend `schema.yaml` with `gates:`, `show_exclude:`,
+`frozen_sections:`, `min_cli:` and per-type `recursive:`; `new` also honors
+`.w1mer/templates/<type>.md` overrides so the generated skeleton matches the
+project's own doc style.
 
 `task` rows live in `ROADMAP.md`; `set task 01 --state done --effect "+22%"`
 updates a row directly; `set task 01 --section bug` moves a row across
