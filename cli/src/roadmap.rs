@@ -378,16 +378,12 @@ pub fn set_row(
     if let Some(target) = section {
         if row_section(&text, id).as_deref() != Some(target) {
             let row = text[start..end].trim_end_matches('\n').to_string();
-            let cur = row_section(&text, id);
             text.replace_range(start..end, "");
             text = insert_row_into_section(&text, id, &row, target)?;
             let (s, e) = find_row_span(&text, id)
                 .ok_or_else(|| anyhow!("task {id} not found after move"))?;
             start = s;
             end = e;
-            if let Some(cur) = cur {
-                println!("task {id}: moved {cur} -> {target}");
-            }
         }
     }
 

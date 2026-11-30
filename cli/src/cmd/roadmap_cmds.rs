@@ -193,6 +193,12 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
         println!("registered task {} in ROADMAP.md  [{section}]", args.id);
     }
 
+    // `roadmap::set_row` is pure domain logic; the CLI reports the move here.
+    let old_section = if args.section.is_some() {
+        crate::roadmap::row_section(&text, args.id)
+    } else {
+        None
+    };
     text = crate::roadmap::set_row(
         &text,
         args.id,
@@ -201,6 +207,11 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
         args.section,
         args.doc,
     )?;
+    if let (Some(target), Some(old)) = (args.section, old_section.as_deref()) {
+        if old != target {
+            println!("task {}: moved {old} -> {target}", args.id);
+        }
+    }
 
     let mut auto_closed = Vec::new();
     let now_closed = crate::roadmap::all_rows(&text)

@@ -692,6 +692,19 @@ fn archive_handles_a_crlf_roadmap() {
 }
 
 #[test]
+fn set_task_reports_a_section_move_from_the_command_layer() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "移动我"]);
+    let out = f.ok(&["set", "task", "01", "--section", "bug"]);
+    assert!(out.contains("task 01: moved perf -> bug"), "{out}");
+    // Staying in the same section stays quiet.
+    let out = f.ok(&["set", "task", "01", "--section", "bug", "--state", "done"]);
+    assert!(!out.contains("moved"), "{out}");
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 移动我 | — | done | 0 |"), "{road}");
+}
+
+#[test]
 fn set_task_closes_finished_ancestors() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
