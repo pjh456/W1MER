@@ -2,26 +2,21 @@
 //!
 //! A single self-contained binary: templates and host agent definitions are
 //! embedded, so `init` and `install` never depend on the skill directory.
-
-mod assets;
-mod cmd;
-mod frontmatter;
-mod git;
-mod roadmap;
-mod schema;
-mod state;
-mod util;
+//! The domain logic lives in the `w1mer` library; this file only parses
+//! arguments and dispatches.
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use cmd::archive_cmds::{AdoptArgs, NewArgs};
-use cmd::batch_cmds::{EndArgs, ShowArgs, StartArgs};
-use cmd::install::InstallArgs;
-use cmd::roadmap_cmds::SetTaskArgs;
-use schema::Schema;
-use state::BatchType;
+use w1mer::cmd;
+use w1mer::cmd::archive_cmds::{AdoptArgs, NewArgs};
+use w1mer::cmd::batch_cmds::{EndArgs, ShowArgs, StartArgs};
+use w1mer::cmd::install::InstallArgs;
+use w1mer::cmd::roadmap_cmds::SetTaskArgs;
+use w1mer::schema::Schema;
+use w1mer::state::BatchType;
+use w1mer::util;
 
 #[derive(Parser)]
 #[command(
