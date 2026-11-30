@@ -43,13 +43,13 @@ w1mer batch-start 05            # record the boundary, gate completeness, refuse
 w1mer show 05 --files           # committed diff summary (lockfiles hidden)
 w1mer doctor                    # archive / install / roadmap health
 w1mer archive                   # move closed trees out of the hot files
-w1mer require --min 0.2.1       # fail on a stale binary
+w1mer require --min 0.3.0       # fail on a stale binary
 ```
 
 The skill text itself still installs into your harness's skill directory —
 e.g. `npx skills add pjh456/w1mer -a opencode -g`, or copy `w1mer/` to
 `~/.agents/skills/w1mer/`. The CLI and the skill are versioned together: run
-`w1mer require --min 0.2.1` (the version this skill targets) at session start.
+`w1mer require --min 0.3.0` (the version this skill targets) at session start.
 
 The full surface and the optional schema keys (`gates`, `show_exclude`,
 `frozen_sections`, `min_cli`) are in [`cli/README.md`](cli/README.md). The

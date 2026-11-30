@@ -1,0 +1,34 @@
+name: Versions
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  version-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version references match cli/Cargo.toml
+        run: |
+          set -eu
+          v="$(sed -n 's/^version = "\(.*\)"/\1/p' cli/Cargo.toml | head -n1)"
+          test -n "$v" || { echo "cannot read version from cli/Cargo.toml" >&2; exit 1; }
+          check() {
+            grep -Fq "$2" "$1" || {
+              echo "$1 does not reference version $v (expected: $2)" >&2
+              exit 1
+            }
+          }
+          check README.md "require --min $v"
+          check docs/README-zh.md "require --min $v"
+          check w1mer/SKILL.md "w1mer >= $v"
+          check w1mer/templates/schema.yaml "min_cli: \"$v\""
+          check cli/README.md "min_cli: \"$v\""
+          check cli/README.md "v$v"
+          check install.sh "v$v"
+          echo "version $v is consistent across the repo"
