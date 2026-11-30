@@ -33,6 +33,9 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
     if !road.exists() {
         bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
     }
+    // Hold the lock across the whole read-modify-write: a concurrent
+    // `new task` / `set task` must not be overwritten by the archive rewrite.
+    let _guard = state::lock(cwd)?;
     let text = std::fs::read_to_string(&road)?;
     let rows = crate::roadmap::all_rows(&text);
     let open: BTreeSet<String> = rows
@@ -87,7 +90,6 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
     let archived_rows: usize = buckets.values().map(|v| v.len()).sum();
 
     // Ledger: keep the most recently ended N closed entries in STATE.json.
-    let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
     let mut closed: Vec<(String, String)> = st
         .tasks

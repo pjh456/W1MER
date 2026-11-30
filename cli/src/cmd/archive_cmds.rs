@@ -528,7 +528,7 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
         println!("{line}");
     }
     if !args.dry_run && !args.no_build && adopted > 0 {
-        run_build(cwd, schema)?;
+        build_inner(cwd, schema)?;
     }
     for e in &failures {
         eprintln!("error: {e}");
@@ -674,7 +674,7 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
         println!("adopted {rel_src} -> {rel_dst}  (id={nid})");
     }
     if !args.no_build {
-        run_build(cwd, schema)?;
+        build_inner(cwd, schema)?;
     }
     Ok(())
 }
@@ -689,6 +689,7 @@ pub fn run_set(
     let tdef = schema.type_def(kind)?;
     let state = state.ok_or_else(|| anyhow!("--state required for non-task types"))?;
     valid_state(tdef, state)?;
+    let _guard = crate::state::lock(cwd)?;
     let path = find_file(cwd, tdef, id)?;
     let (mut meta, body) = frontmatter::read(&path)?;
     frontmatter::set(&mut meta, "state", state);
@@ -699,6 +700,14 @@ pub fn run_set(
 }
 
 pub fn run_build(cwd: &Path, schema: &Schema) -> Result<()> {
+    // `build` reads every content file and rewrites INDEX.md; a concurrent
+    // `new`/`set`/`adopt` must not interleave with that scan.
+    let _guard = crate::state::lock(cwd)?;
+    build_inner(cwd, schema)
+}
+
+/// Build without taking the lock; callers that already hold it use this.
+fn build_inner(cwd: &Path, schema: &Schema) -> Result<()> {
     let root = cwd.join(PLANNING_DIR);
     for (name, tdef) in schema.ordered_types() {
         if name == "task" {
