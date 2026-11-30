@@ -785,6 +785,23 @@ fn reopening_a_child_reopens_closed_ancestors() {
 }
 
 #[test]
+fn reopening_walks_past_skipped_and_open_ancestors() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "顶层"]);
+    // Close the root, then create a leaf under a level that does not exist
+    // (01.1 was never created). The walk must skip the gap to reopen 01.
+    f.ok(&["set", "task", "01", "--state", "done", "--no-auto-close"]);
+    f.ok(&["new", "task", "--parent", "01.1", "--title", "叶子"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01.1.1 |"), "{road}");
+    assert!(road.contains("| 01 | 顶层 | — | done |"), "{road}");
+
+    f.ok(&["doctor", "--fix"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 顶层 | — | todo |"), "{road}");
+}
+
+#[test]
 fn no_auto_close_keeps_the_parent_open() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "父"]);

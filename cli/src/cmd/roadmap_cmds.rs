@@ -66,7 +66,10 @@ pub fn auto_close_ancestors(
         let parent = parent.to_string();
         let rows = crate::roadmap::all_rows(&text);
         let Some(parent_row) = rows.iter().find(|r| r.id == parent) else {
-            break;
+            // A skipped level must not stop the walk: an existing grandparent
+            // may still need closing.
+            current = parent;
+            continue;
         };
         if !parent_row.is_open_in(open_states) {
             current = parent;
@@ -118,10 +121,17 @@ pub fn auto_reopen_ancestors(
         let parent = parent.to_string();
         let rows = crate::roadmap::all_rows(&text);
         let Some(row) = rows.iter().find(|r| r.id == parent) else {
-            break;
+            // Ids may skip a level (a parent row was archived or never
+            // created); keep walking to the next ancestor instead of
+            // abandoning the whole chain.
+            current = parent;
+            continue;
         };
         if row.is_open_in(open_states) {
-            break;
+            // An already-open ancestor must not stop the walk: a closed
+            // grandparent above it is still inconsistent.
+            current = parent;
+            continue;
         }
         let effect = row.cells[4].clone();
         let note = if zh {
