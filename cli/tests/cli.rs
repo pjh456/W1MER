@@ -863,6 +863,35 @@ fn sync_clears_deltas_after_applying() {
 }
 
 #[test]
+fn sync_apply_preflight_does_not_mutate_valid_modules() {
+    let f = Fixture::new();
+    f.write(".w1mer/codebase/good.md", "# good\n\n## Contracts\n\nold\n");
+    // `gone` is registered in INDEX.md but has no module doc on disk.
+    let idx = f.read(".w1mer/codebase/INDEX.md");
+    let patched = format!(
+        "{}\n| good | good.md | - | test |\n| gone | gone.md | - | test |\n",
+        idx.trim_end()
+    );
+    std::fs::write(f.path().join(".w1mer/codebase/INDEX.md"), patched).unwrap();
+    f.write(
+        ".w1mer/detail/CHANGES.md",
+        "---\nid: CHANGES\ntitle: changes\nstate: active\n---\n\n# Recent Changes\n\n## Deltas\n\n- [good] first delta\n- [gone] second delta\n\n## Notes\n\nkeep me\n",
+    );
+
+    let err = f.fail(&["sync", "--apply"]);
+    assert!(err.contains("gone.md missing"), "{err}");
+    let doc = f.read(".w1mer/codebase/good.md");
+    assert!(
+        !doc.contains("## Compact"),
+        "valid module was mutated:\n{doc}"
+    );
+    let changes = f.read(".w1mer/detail/CHANGES.md");
+    assert!(changes.contains("- [good] first delta"), "{changes}");
+    assert!(changes.contains("- [gone] second delta"), "{changes}");
+    assert!(!changes.contains("- (empty)"), "{changes}");
+}
+
+#[test]
 fn concurrency_lock_keeps_parallel_writers_from_losing_rows() {
     let f = Fixture::new();
     let bin = assert_cmd::cargo::cargo_bin("w1mer");

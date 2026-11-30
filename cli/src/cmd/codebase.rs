@@ -4,7 +4,7 @@
 //! per-module docs and clears the changelog. Kept separate from the archive
 //! series so the stable/dynamic layers have one owner each.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -85,20 +85,29 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<
         .head()
         .map(|h| git.short(&h))
         .unwrap_or_else(|_| today.clone());
-    let mut applied: BTreeMap<String, usize> = BTreeMap::new();
+    // Pre-flight every module before touching the disk: a missing file must
+    // abort the whole sync, not leave half the modules compacted while
+    // CHANGES.md still holds the deltas.
+    let mut prepared: Vec<(String, std::path::PathBuf, String, usize)> = Vec::new();
     for m in &modules {
         let Some(items) = tagged.get(m) else { continue };
         let path = root.join("codebase").join(format!("{m}.md"));
         if !path.exists() {
             bail!("{} missing", path.display());
         }
-        let text = std::fs::read_to_string(&path)?;
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
         let block: Vec<String> = items.iter().map(|t| format!("- {t}")).collect();
         let text = append_compact(&text, &today, &block);
-        write_atomic(&path, &text)?;
-        applied.insert(m.clone(), items.len());
+        prepared.push((m.clone(), path, text, items.len()));
+    }
+
+    let mut applied: BTreeMap<String, usize> = BTreeMap::new();
+    for (m, path, text, n) in &prepared {
+        write_atomic(path, text)?;
+        applied.insert(m.clone(), *n);
         if !json {
-            println!("updated {m}.md  (+{} deltas)", items.len());
+            println!("updated {m}.md  (+{n} deltas)");
         }
     }
     update_last_sync(cwd, &modules, &stamp)?;
