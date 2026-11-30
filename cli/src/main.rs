@@ -196,6 +196,14 @@ enum Cmd {
     ReRank,
     /// Regenerate all INDEX files
     Build,
+    /// Append one architecture-impact delta to detail/CHANGES.md
+    Delta {
+        /// Target module name from codebase/INDEX.md
+        #[arg(short, long)]
+        module: Option<String>,
+        /// One-line description of what changed
+        text: String,
+    },
     /// Compact architecture deltas into per-module codebase docs
     Sync {
         #[arg(long)]
@@ -278,7 +286,7 @@ fn real_main() -> Result<i32> {
         if !util::version_ge(current, min) {
             bail!(
                 "w1mer {current} is older than the skill requires ({min}); \
-                 install the matching release: https://github.com/OWNER/w1mer/releases"
+                 install the matching release: https://github.com/pjh456/W1MER/releases"
             );
         }
         println!("w1mer {current} (>= {min})");
@@ -450,13 +458,15 @@ fn real_main() -> Result<i32> {
             reviewed,
             include_frozen,
         } => {
-            let _ = include_frozen; // `list --type task` uses the default filter
             let shown = cmd::roadmap_cmds::shown_states(*all, *todo, *done, *issue, *reviewed);
-            cmd::archive_cmds::run_list(&cwd, &schema, kind.as_deref(), &shown)?
+            cmd::archive_cmds::run_list(&cwd, &schema, kind.as_deref(), &shown, *include_frozen)?
         }
         Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,
         Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd)?,
         Cmd::Build => cmd::archive_cmds::run_build(&cwd, &schema)?,
+        Cmd::Delta { module, text } => {
+            cmd::archive_cmds::run_delta(&cwd, &schema, module.as_deref(), text)?
+        }
         Cmd::Sync { apply } => cmd::archive_cmds::run_sync(&cwd, &schema, *apply)?,
         Cmd::Doctor { json, verbose } => return cmd::doctor::run(&cwd, &schema, *json, *verbose),
         Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,

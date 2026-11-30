@@ -11,6 +11,21 @@
 - **同一时刻只有一个写入者。** 唯一的一个实现者独占编译与提交（编译互斥）。任意两个 Agent 不会并发构建或写码。
 - **多个读者并行。** 探索者与验证者只读，并行放批执行——调查与审查从不等待编译器。
 
+## 安装
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
+w1mer install --host all   # 复制内嵌的 Agent 定义并把 CLI 放进 PATH
+```
+
+CLI 是单个 Rust 二进制，模板与各宿主 Agent 定义都编译在里面，不依赖 Python
+和 skill 目录。skill 文本与二进制分开分发时，用 `w1mer require --min 0.2.0`
+拦住过期二进制。原 `w1mer/scripts/w1mer.py` 保留为参考实现与回退方案，原
+Python 测试套件同时作为 Rust 二进制的黑盒对拍套件（设置 `W1MER_CLI` 即可）。
+
+完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
+`min_cli`）见 [`cli/README.md`](../cli/README.md)。
+
 ## 为什么我自己造轮子？
 
 市面上已有的大多数多 Agent 框架（GSD、orchestrator-workers、……）都保持着“并行数至上”的理念，允许多个拥有写权限的 Agent 并发执行。

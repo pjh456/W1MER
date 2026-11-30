@@ -5,7 +5,8 @@ edition = "2021"
 rust-version = "1.80"
 license = "MIT"
 description = "W1MER orchestration archive CLI (Only one Writer, Many Explorers Read)"
-repository = "https://github.com/OWNER/w1mer"
+repository = "https://github.com/pjh456/W1MER"
+homepage = "https://github.com/pjh456/W1MER"
 
 [[bin]]
 name = "w1mer"

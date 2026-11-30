@@ -298,6 +298,28 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         }
     }
 
+    // 3c. The agents invoke `w1mer` from PATH; a stale launcher shadowing the
+    // binary is a classic migration failure.
+    let exe = std::env::current_exe().ok();
+    match which("w1mer") {
+        None => report.warn("w1mer is not on PATH; agents will not find the CLI"),
+        Some(found) => {
+            let same = match (&exe, found.canonicalize()) {
+                (Some(a), Ok(b)) => a.canonicalize().map(|a| a == b).unwrap_or(false),
+                _ => false,
+            };
+            if !same {
+                report.warn(format!(
+                    "`w1mer` on PATH resolves to {} (not this binary: {}); \
+                     re-run `w1mer install` or fix PATH order",
+                    found.display(),
+                    exe.map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "-".into())
+                ));
+            }
+        }
+    }
+
     // 4. Dual-schema drift: a root `w1mer.yaml` next to `.w1mer/schema.yaml`.
     if cwd.join("w1mer.yaml").exists() {
         report.warn(
@@ -348,14 +370,16 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
     if let Ok(text) = std::fs::read_to_string(&changes) {
         let deltas = crate::cmd::archive_cmds::parse_deltas(&text);
         let lines = text.lines().count();
-        if deltas.is_empty() && lines > 300 {
-            report.warn(format!(
-                "detail/CHANGES.md is {lines} lines but has no `## Deltas` bullets; \
-                 `w1mer sync` cannot compact it"
-            ));
-        } else if deltas.len() > 50 {
+        if deltas.len() > 50 {
             report.warn(format!(
                 "detail/CHANGES.md has {} un-compacted delta(s); run `w1mer sync --apply`",
+                deltas.len()
+            ));
+        } else if lines > 300 {
+            report.warn(format!(
+                "detail/CHANGES.md is {lines} lines but holds only {} delta bullet(s); \
+                 only `## Deltas` bullets are compacted, so prose there is dead weight \
+                 (move it to review/ or results/)",
                 deltas.len()
             ));
         }
@@ -375,12 +399,28 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
             println!("ERROR {e}");
         }
         println!(
-            "doctor: {} error(s), {} warning(s)",
+            "doctor: {} error(s), {} warning(s)  (w1mer {})",
             report.errors.len(),
-            report.warns.len()
+            report.warns.len(),
+            env!("CARGO_PKG_VERSION")
         );
     }
     Ok(if report.errors.is_empty() { 0 } else { 1 })
+}
+
+fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let cand = dir.join(if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_string()
+        });
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
 }
 
 fn state_path(cwd: &Path) -> std::path::PathBuf {

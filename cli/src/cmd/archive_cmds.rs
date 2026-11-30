@@ -208,6 +208,9 @@ pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     if args.kind == "task" {
         return new_task(cwd, schema, args);
     }
+    // Two agents may create documents of the same type concurrently; id
+    // allocation and the write must be one critical section.
+    let _guard = crate::state::lock(cwd)?;
     let files = collect_files(cwd, tdef)?;
     let state = args
         .state
@@ -311,6 +314,7 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
     if args.kind == "task" {
         bail!("adopt does not apply to task rows (use 'new task')");
     }
+    let _guard = crate::state::lock(cwd)?;
     let src = {
         let p = PathBuf::from(args.path);
         if p.is_absolute() {
@@ -523,6 +527,7 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
     if !changes.exists() {
         bail!(".w1mer/detail/CHANGES.md missing (run 'w1mer init')");
     }
+    let _guard = crate::state::lock(cwd)?;
     let (meta, body) = frontmatter::read(&changes)?;
     let deltas = parse_deltas(&body);
     if deltas.is_empty() {
@@ -588,6 +593,79 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool) -> Result<()> {
 fn delta_tag_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| regex::Regex::new(r"^\[([A-Za-z0-9_.-]+)\]\s*(.*)$").unwrap())
+}
+
+/// Append one architecture-impact delta for the reviewer.
+///
+/// The CHANGES.md contract is easy to get wrong by hand (tag syntax, section
+/// placement, the `(empty)` placeholder); this makes the only correct form a
+/// single command.
+pub fn run_delta(cwd: &Path, schema: &Schema, module: Option<&str>, text: &str) -> Result<()> {
+    let _ = schema;
+    let path = cwd.join(PLANNING_DIR).join("detail").join("CHANGES.md");
+    if !path.exists() {
+        bail!(".w1mer/detail/CHANGES.md missing (run 'w1mer init')");
+    }
+    let _guard = crate::state::lock(cwd)?;
+    let (meta, body) = frontmatter::read(&path)?;
+    if text.contains('\n') {
+        bail!("a delta is one line; pass one bullet per call");
+    }
+    let bullet = match module {
+        Some(m) => format!("[{m}] {}", text.trim()),
+        None => text.trim().to_string(),
+    };
+    if parse_deltas(&body).iter().any(|d| d == &bullet) {
+        println!("delta already present");
+        return Ok(());
+    }
+    if let Some(m) = module {
+        let known = codebase_modules(cwd);
+        if !known.is_empty() && !known.iter().any(|k| k == m) {
+            bail!(
+                "unknown module '{m}' (codebase/INDEX.md has: {})",
+                known.join(", ")
+            );
+        }
+    }
+    let new_body = append_delta(&body, &format!("- {bullet}"));
+    frontmatter::write(&path, &meta, &new_body)?;
+    println!("recorded delta: - {bullet}");
+    Ok(())
+}
+
+fn append_delta(body: &str, line: &str) -> String {
+    let Some(pos) = body.find("## Deltas") else {
+        let mut out = body.trim_end().to_string();
+        out.push_str("\n\n## Deltas\n\n");
+        out.push_str(line);
+        out.push('\n');
+        return out;
+    };
+    let after = pos + "## Deltas".len();
+    let end = body[after..]
+        .find("\n## ")
+        .map(|i| after + i)
+        .unwrap_or(body.len());
+    let mut lines: Vec<String> = body[after..end].lines().map(str::to_string).collect();
+    lines.retain(|l| l.trim() != "- (empty)");
+    match lines.iter().rposition(|l| l.trim_start().starts_with("- ")) {
+        Some(i) => lines.insert(i + 1, line.to_string()),
+        None => {
+            if lines.last().map(|l| !l.trim().is_empty()).unwrap_or(false) {
+                lines.push(String::new());
+            }
+            lines.push(line.to_string());
+        }
+    }
+    let mut out = String::new();
+    out.push_str(&body[..after]);
+    out.push_str(&lines.join("\n"));
+    out.push_str(&body[end..]);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 /// Bullets under `## Deltas`, ignoring blockquote guidance lines.
@@ -685,7 +763,13 @@ pub fn codebase_modules(cwd: &Path) -> Vec<String> {
     mods
 }
 
-pub fn run_list(cwd: &Path, schema: &Schema, kind: Option<&str>, shown: &[&str]) -> Result<()> {
+pub fn run_list(
+    cwd: &Path,
+    schema: &Schema,
+    kind: Option<&str>,
+    shown: &[&str],
+    include_frozen: bool,
+) -> Result<()> {
     let types: Vec<(&String, &TypeDef)> = match kind {
         Some(k) => {
             let t = schema.type_def(k)?;
@@ -696,7 +780,7 @@ pub fn run_list(cwd: &Path, schema: &Schema, kind: Option<&str>, shown: &[&str])
     };
     for (name, tdef) in types {
         if name == "task" {
-            crate::cmd::roadmap_cmds::print_tasks(cwd, schema, shown)?;
+            crate::cmd::roadmap_cmds::print_tasks(cwd, schema, shown, include_frozen)?;
             continue;
         }
         let files = collect_files(cwd, tdef)?;
@@ -751,6 +835,18 @@ mod tests {
         assert!(cleared.contains("## Other"));
         assert!(cleared.contains("keep"));
         assert!(parse_deltas(&cleared).is_empty());
+    }
+
+    #[test]
+    fn delta_appends_and_dedupes() {
+        let body = "# Changes\n\n## Deltas\n\n> guidance\n\n- (empty)\n\n## Notes\n\nkeep\n";
+        let one = append_delta(body, "- [gc] moved");
+        let two = append_delta(&one, "- [vm] also");
+        assert!(two.contains("- [gc] moved"));
+        assert!(two.contains("- [vm] also"));
+        assert!(!two.contains("- (empty)"));
+        assert!(two.trim_end().ends_with("keep"));
+        assert_eq!(parse_deltas(&two).len(), 2);
     }
 
     #[test]

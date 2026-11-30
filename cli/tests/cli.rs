@@ -265,6 +265,8 @@ fn frozen_sections_stay_out_of_the_working_set() {
     let list = f.ok(&["list"]);
     assert!(list.contains("可执行"));
     assert!(!list.contains("冻结研究"));
+    let all = f.ok(&["list", "--include-frozen"]);
+    assert!(all.contains("冻结研究"), "{all}");
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
     assert_eq!(json["implementer"]["task"], "01");
 }
@@ -339,6 +341,18 @@ fn doctor_aggregates_and_verbose_expands() {
     assert!(compact.contains("0 error(s)"));
     let verbose = f.ok(&["doctor", "--verbose"]);
     assert!(verbose.contains("Doc is a label"), "{verbose}");
+}
+
+#[test]
+fn delta_command_appends_and_dedupes() {
+    let f = Fixture::new();
+    f.ok(&["delta", "-m", "gc", "contract moved"]);
+    let changes = f.read(".w1mer/detail/CHANGES.md");
+    assert!(changes.contains("- [gc] contract moved"), "{changes}");
+    assert!(!changes.contains("- (empty)"), "{changes}");
+    f.ok(&["delta", "-m", "gc", "contract moved"]);
+    let again = f.read(".w1mer/detail/CHANGES.md");
+    assert_eq!(again.matches("contract moved").count(), 1, "{again}");
 }
 
 #[test]

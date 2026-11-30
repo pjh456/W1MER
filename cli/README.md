@@ -10,7 +10,7 @@ Prebuilt binaries are attached to every `v*` tag
 (`x86_64`/`aarch64` Linux, `x86_64`/`aarch64` macOS, `x86_64` Windows):
 
 ```sh
-curl -fsSL <release-url>/w1mer-v0.2.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+curl -fsSL https://github.com/pjh456/W1MER/releases/download/v0.2.0/w1mer-v0.2.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
 sudo install -m755 w1mer-v0.2.0-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
 ```
 
@@ -39,6 +39,7 @@ Everything the Python CLI did, plus:
 | `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
 | `show --files / --lines / show_exclude` | Protects the reviewer's read budget: hides lockfiles/generated blobs by default and slices a file to `A:B`. |
 | `commits` | Lists every commit in `base..end`, including hook-generated ones. |
+| `delta -m <module> "..."` | Appends one architecture-impact delta to `CHANGES.md` with the correct bullet format, placement and de-duplication. |
 | `archive` | Moves closed task trees to `ROADMAP_ARCHIVE.md` and old ledger entries to `STATE_ARCHIVE.json`. Ids stay monotonic (the next-id scan reads the archive). |
 | `require --min X.Y.Z` | Skill/binary drift guard: a stale binary fails loudly instead of silently missing a subcommand. |
 | `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |

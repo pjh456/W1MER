@@ -144,13 +144,18 @@ pub fn shown_states(
     out
 }
 
-pub fn print_tasks(cwd: &Path, schema: &Schema, shown: &[&str]) -> Result<()> {
+pub fn print_tasks(
+    cwd: &Path,
+    schema: &Schema,
+    shown: &[&str],
+    include_frozen: bool,
+) -> Result<()> {
     let road = roadmap_path(cwd);
     if !road.exists() {
         return Ok(());
     }
     let text = std::fs::read_to_string(&road)?;
-    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections);
+    let rows = crate::roadmap::ordered_rows(&text, include_frozen, &schema.frozen_sections);
     let rows: Vec<_> = rows
         .into_iter()
         .filter(|r| shown.contains(&r.status()))

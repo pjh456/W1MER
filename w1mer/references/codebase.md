@@ -58,7 +58,9 @@ concerns/known debt, architecture-impact deltas.
 ## Write throttling
 
 - In every main batch, the Reviewer records a short **architecture-impact
-  note** into `detail/CHANGES.md` (what changed, which contracts moved).
+  note** with `w1mer delta -m <module> "<what changed, which contracts moved>"`
+  (module names from `codebase/INDEX.md`). The command owns the bullet format,
+  section placement and de-duplication; never hand-edit the list.
 - A periodic **compact** merges accumulated deltas into the target module
   doc, then clears the changelog.
 - One cache invalidation per compact; long stable periods in between → fewer

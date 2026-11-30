@@ -131,6 +131,7 @@ w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
 w1mer defer <task>                # a task was skipped (promotion step)
 w1mer re-rank                     # re-sort sections by (defer desc, id asc)
 w1mer build                                        # regenerate all INDEX files
+w1mer delta -m <module> "..."                     # append one architecture-impact delta
 w1mer sync [--apply]                               # compact deltas into per-module codebase docs
 w1mer gate [--phase batch_start|batch_end]         # run project-declared gates on demand
 w1mer archive [--keep-recent N] [--dry-run]        # move closed rows/ledger out of the hot files

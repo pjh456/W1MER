@@ -86,6 +86,13 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
         git.short(&head),
         args.kind.as_str()
     );
+    let epics = crate::cmd::roadmap_cmds::open_epics(cwd, schema)?;
+    if epics.iter().any(|e| e == args.task) {
+        eprintln!(
+            "warning: task {} still has open descendants; an epic should be split before dispatch",
+            args.task
+        );
+    }
     Ok(())
 }
 
@@ -127,6 +134,7 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
         println!("task {} already closed (no-op)", args.task);
         return Ok(());
     }
+    let base = entry.base.clone().unwrap_or_default();
     entry.end = Some(head.clone());
     entry.ended = Some(now_iso());
     let warning = entry.annotate_delivery();
@@ -134,6 +142,21 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     println!("batch-end {}  end={}", args.task, git.short(&head));
     if let Some(w) = warning {
         eprintln!("warning: {w}");
+    }
+    if base == head {
+        eprintln!("warning: no commits in this batch (end == base); was the work committed?");
+    }
+    let roadmap_status = task_status(cwd, args.task);
+    match roadmap_status.as_deref() {
+        Some(s) if s == "todo" || s == "issue" => eprintln!(
+            "warning: task {} is still `{s}` in ROADMAP.md; run `w1mer set task {} --state done --effect \"...\"`",
+            args.task, args.task
+        ),
+        None => eprintln!(
+            "warning: task {} has no ROADMAP row; register the outcome or close its parent",
+            args.task
+        ),
+        _ => {}
     }
     Ok(())
 }

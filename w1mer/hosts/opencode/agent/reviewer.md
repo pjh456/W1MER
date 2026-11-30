@@ -245,8 +245,10 @@ code only** — never working-tree half-done work.
   `w1mer set task <prev-task> --state reviewed` when clean, or `--state issue`
   and register each follow-up with `w1mer new task --parent <prev-task>
   --section bug --title "..."`. Never hand-edit ROADMAP rows.
-- Record a short **architecture-impact note** into `.w1mer/detail/CHANGES.md`
-  (what changed, which contracts moved).
+- Record a short **architecture-impact note** with
+  `w1mer delta -m <module> "<what changed, which contracts moved>"` (module names
+  from `.w1mer/codebase/INDEX.md`). The command owns the format; never hand-edit
+  the deltas list.
 - Pre-existing problems (not caused by this task): report to the orchestrator
   only, never write them into archive documents.
 

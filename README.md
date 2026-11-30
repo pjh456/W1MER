@@ -16,6 +16,24 @@ model, it constrains multi-agent parallelism with two hard rules:
   run in parallel batches — investigation and review never wait for the
   compiler.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
+w1mer install --host all   # copy the embedded agent definitions + put the CLI on PATH
+```
+
+The CLI is a single Rust binary with the templates and host agent definitions
+compiled in, so it works without Python and without the skill directory.
+`w1mer require --min 0.2.0` catches a stale binary when the skill text and the
+binary are upgraded separately. The original `w1mer/scripts/w1mer.py` is kept
+as a reference implementation and fallback; the Python test suite doubles as a
+black-box parity harness against the Rust binary (`W1MER_CLI=... python3 -m
+unittest discover -s tests`).
+
+See [`cli/README.md`](cli/README.md) for the full command surface and the
+optional schema keys (`gates`, `show_exclude`, `frozen_sections`, `min_cli`).
+
 ## Why I built my own wheel
 
 Most off-the-shelf multi-agent frameworks (GSD, orchestrator-workers, ...)
