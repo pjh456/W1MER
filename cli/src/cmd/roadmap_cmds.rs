@@ -19,6 +19,14 @@ pub fn task_status(cwd: &Path, id: &str) -> Option<String> {
         .map(|r| r.status().to_string())
 }
 
+fn task_open_states(schema: &Schema) -> &[String] {
+    schema
+        .types
+        .get("task")
+        .map(|t| t.open_states.as_slice())
+        .unwrap_or(&[])
+}
+
 pub struct SetTaskArgs<'a> {
     pub id: &'a str,
     pub state: Option<&'a str>,
@@ -37,7 +45,12 @@ pub struct SetTaskArgs<'a> {
 /// every descendant is `reviewed`, otherwise as `done`. The walk continues
 /// upward so nested epics collapse in one call. Ancestors with any open
 /// descendant stop the walk. Returns the new text plus what was closed.
-pub fn auto_close_ancestors(text: &str, id: &str) -> Result<(String, Vec<(String, String)>)> {
+pub fn auto_close_ancestors(
+    text: &str,
+    id: &str,
+    zh: bool,
+    open_states: &[String],
+) -> Result<(String, Vec<(String, String)>)> {
     let mut text = text.to_string();
     let mut closed = Vec::new();
     let mut current = id.to_string();
@@ -47,23 +60,27 @@ pub fn auto_close_ancestors(text: &str, id: &str) -> Result<(String, Vec<(String
         let Some(parent_row) = rows.iter().find(|r| r.id == parent) else {
             break;
         };
-        if !parent_row.is_open() {
+        if !parent_row.is_open_in(open_states) {
             current = parent;
             continue;
         }
         let prefix = format!("{parent}.");
         let descendants: Vec<&crate::roadmap::TaskRow> =
             rows.iter().filter(|r| r.id.starts_with(&prefix)).collect();
-        if descendants.is_empty() || descendants.iter().any(|r| r.is_open()) {
+        if descendants.is_empty() || descendants.iter().any(|r| r.is_open_in(open_states)) {
             break;
         }
         let all_reviewed = descendants.iter().all(|r| r.status() == "reviewed");
         let state = if all_reviewed { "reviewed" } else { "done" };
         let effect = parent_row.cells[4].clone();
-        let note = "子任务全部关闭，自动收尾";
+        let note = if zh {
+            "子任务全部关闭，自动收尾"
+        } else {
+            "all subtasks closed; auto-closed"
+        };
         let effect = if effect.is_empty() {
             note.to_string()
-        } else if effect.contains("自动收尾") {
+        } else if effect.contains(note) {
             effect
         } else {
             format!("{effect}；{note}")
@@ -80,7 +97,12 @@ pub fn auto_close_ancestors(text: &str, id: &str) -> Result<(String, Vec<(String
 /// Keeps the invariant "a closed parent has no open descendants" true from
 /// both directions; otherwise a reviewer moving a child to `issue` silently
 /// leaves the ledger inconsistent (and `doctor` complains later).
-pub fn auto_reopen_ancestors(text: &str, id: &str) -> Result<(String, Vec<String>)> {
+pub fn auto_reopen_ancestors(
+    text: &str,
+    id: &str,
+    zh: bool,
+    open_states: &[String],
+) -> Result<(String, Vec<String>)> {
     let mut text = text.to_string();
     let mut reopened = Vec::new();
     let mut current = id.to_string();
@@ -90,14 +112,18 @@ pub fn auto_reopen_ancestors(text: &str, id: &str) -> Result<(String, Vec<String
         let Some(row) = rows.iter().find(|r| r.id == parent) else {
             break;
         };
-        if row.is_open() {
+        if row.is_open_in(open_states) {
             break;
         }
         let effect = row.cells[4].clone();
-        let note = "子项重新打开，父项随动恢复";
+        let note = if zh {
+            "子项重新打开，父项随动恢复"
+        } else {
+            "descendant reopened; parent reopened"
+        };
         let effect = if effect.is_empty() {
             note.to_string()
-        } else if effect.contains("随动恢复") {
+        } else if effect.contains(note) {
             effect
         } else {
             format!("{effect}；{note}")
@@ -148,6 +174,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             .section
             .map(str::to_string)
             .or_else(|| schema.default_str("set", "section"))
+            .or_else(|| crate::roadmap::first_section(&text))
             .unwrap_or_else(|| "perf".to_string());
         let title = args
             .title
@@ -171,15 +198,17 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
     let now_closed = crate::roadmap::all_rows(&text)
         .into_iter()
         .find(|r| r.id == args.id)
-        .map(|r| matches!(r.status(), "done" | "reviewed"))
+        .map(|r| tdef.is_closed_state(r.status()))
         .unwrap_or(false);
     if args.auto_close {
         if now_closed {
-            let (next, closed) = auto_close_ancestors(&text, args.id)?;
+            let (next, closed) =
+                auto_close_ancestors(&text, args.id, schema.zh(), &tdef.open_states)?;
             text = next;
             auto_closed = closed;
         } else {
-            let (next, reopened) = auto_reopen_ancestors(&text, args.id)?;
+            let (next, reopened) =
+                auto_reopen_ancestors(&text, args.id, schema.zh(), &tdef.open_states)?;
             text = next;
             for id in &reopened {
                 println!("reopened {id} -> todo (a descendant is active again)");
@@ -276,7 +305,12 @@ pub fn print_tasks(
         return Ok(());
     }
     let text = std::fs::read_to_string(&road)?;
-    let rows = crate::roadmap::ordered_rows(&text, include_frozen, &schema.frozen_sections);
+    let rows = crate::roadmap::ordered_rows(
+        &text,
+        include_frozen,
+        &schema.frozen_sections,
+        task_open_states(schema),
+    );
     let rows: Vec<_> = rows
         .into_iter()
         .filter(|r| shown.contains(&r.status()))
@@ -316,7 +350,12 @@ pub fn open_leaves(cwd: &Path, schema: &Schema) -> Result<Vec<crate::roadmap::Ta
         return Ok(Vec::new());
     }
     let text = std::fs::read_to_string(&road)?;
-    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections);
+    let rows = crate::roadmap::ordered_rows(
+        &text,
+        false,
+        &schema.frozen_sections,
+        task_open_states(schema),
+    );
     let open_ids: Vec<String> = rows
         .iter()
         .filter(|r| r.is_open())
@@ -348,7 +387,12 @@ pub fn open_epics(cwd: &Path, schema: &Schema) -> Result<Vec<String>> {
     let Ok(text) = std::fs::read_to_string(road) else {
         return Ok(Vec::new());
     };
-    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections);
+    let rows = crate::roadmap::ordered_rows(
+        &text,
+        false,
+        &schema.frozen_sections,
+        task_open_states(schema),
+    );
     let open: Vec<&crate::roadmap::TaskRow> = rows.iter().filter(|r| r.is_open()).collect();
     Ok(open
         .iter()

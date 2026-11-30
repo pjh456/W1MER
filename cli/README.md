@@ -68,8 +68,9 @@ lang: zh                    # Chinese doc skeletons for `new`
 ```
 
 Per-type `recursive: true` scans subdirectories (e.g. a legacy
-`detail/explore/` tree). Project doc skeletons override the built-ins via
-`.w1mer/templates/<type>.md`.
+`detail/explore/` tree); `open_states` / `closed_states` override which task
+states the scheduler and `archive` treat as open/closed. Project doc skeletons
+override the built-ins via `.w1mer/templates/<type>.md`.
 
 ## Migration from the Python CLI
 

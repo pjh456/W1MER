@@ -147,8 +147,14 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
         eprintln!("warning: no commits in this batch (end == base); was the work committed?");
     }
     let roadmap_status = crate::cmd::roadmap_cmds::task_status(cwd, args.task);
+    let task_def = schema.types.get("task");
+    let still_open = |s: &str| {
+        task_def
+            .map(|t| t.is_open_state(s))
+            .unwrap_or(matches!(s, "todo" | "issue"))
+    };
     match roadmap_status.as_deref() {
-        Some(s) if s == "todo" || s == "issue" => eprintln!(
+        Some(s) if still_open(s) => eprintln!(
             "warning: task {} is still `{s}` in ROADMAP.md; run `w1mer set task {} --state done --effect \"...\"`",
             args.task, args.task
         ),

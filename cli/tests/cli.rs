@@ -401,7 +401,7 @@ fn set_task_closes_finished_ancestors() {
     assert!(out.contains("auto-closed 01 -> done"), "{out}");
     let road = f.read(".w1mer/ROADMAP.md");
     assert!(road.contains("| 01 | 父 | — | done |"), "{road}");
-    assert!(road.contains("自动收尾"), "{road}");
+    assert!(road.contains("all subtasks closed"), "{road}");
 }
 
 #[test]
@@ -428,7 +428,7 @@ fn reopening_a_child_reopens_closed_ancestors() {
     assert!(out.contains("reopened 01 -> todo"), "{out}");
     let road = f.read(".w1mer/ROADMAP.md");
     assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
-    assert!(road.contains("随动恢复"), "{road}");
+    assert!(road.contains("parent reopened"), "{road}");
 }
 
 #[test]

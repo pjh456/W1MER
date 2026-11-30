@@ -36,6 +36,15 @@ impl TaskRow {
     pub fn is_open(&self) -> bool {
         matches!(self.status(), "todo" | "issue")
     }
+
+    /// Schema-aware openness: an empty `open_states` keeps the built-in set.
+    pub fn is_open_in(&self, open_states: &[String]) -> bool {
+        if open_states.is_empty() {
+            self.is_open()
+        } else {
+            open_states.iter().any(|s| s == self.status())
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +99,11 @@ pub fn sections(text: &str) -> Vec<Section> {
         });
     }
     out
+}
+
+/// First task section marker in the file, used as the default for new rows.
+pub fn first_section(text: &str) -> Option<String> {
+    sections(text).into_iter().next().map(|s| s.name)
 }
 
 /// Parse one row line into `(id, padded cells, raw cell count)`.
@@ -400,7 +414,12 @@ pub fn next_task_id(text: &str, parent: Option<&str>) -> String {
 }
 
 /// All task rows in display order, honoring frozen sections.
-pub fn ordered_rows(text: &str, include_frozen: bool, frozen: &[String]) -> Vec<TaskRow> {
+pub fn ordered_rows(
+    text: &str,
+    include_frozen: bool,
+    frozen: &[String],
+    open_states: &[String],
+) -> Vec<TaskRow> {
     let rows = all_rows(text);
     let mut sections_order: Vec<String> = Vec::new();
     for r in &rows {
@@ -415,12 +434,12 @@ pub fn ordered_rows(text: &str, include_frozen: bool, frozen: &[String]) -> Vec<
         }
         let mut open: Vec<TaskRow> = rows
             .iter()
-            .filter(|r| r.section == section && r.is_open())
+            .filter(|r| r.section == section && r.is_open_in(open_states))
             .cloned()
             .collect();
         let mut closed: Vec<TaskRow> = rows
             .iter()
-            .filter(|r| r.section == section && !r.is_open())
+            .filter(|r| r.section == section && !r.is_open_in(open_states))
             .cloned()
             .collect();
         open.sort_by(|a, b| {

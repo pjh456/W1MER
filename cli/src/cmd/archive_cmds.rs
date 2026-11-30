@@ -286,6 +286,7 @@ fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
         .section
         .map(str::to_string)
         .or_else(|| schema.default_str("new", "section"))
+        .or_else(|| crate::roadmap::first_section(&text))
         .unwrap_or_else(|| "perf".to_string());
     let title = args
         .title
@@ -808,14 +809,25 @@ pub fn run_list(
             continue;
         }
         println!("\n[{name}]");
+        let cols: Vec<&str> = if tdef.index.is_empty() {
+            vec!["id", "state", "title"]
+        } else {
+            tdef.index.iter().map(String::as_str).collect()
+        };
         for id in preorder_sort(files.keys().cloned().collect(), &tdef.domains) {
             let meta = frontmatter::read_meta(&files[&id])?;
-            println!(
-                "  {:<8} {:<14} {}",
-                id,
-                frontmatter::get(&meta, "state").unwrap_or("?"),
-                frontmatter::get(&meta, "title").unwrap_or("")
-            );
+            let vals: Vec<String> = cols
+                .iter()
+                .map(|col| match *col {
+                    "doc" => files[&id]
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("-")
+                        .to_string(),
+                    other => frontmatter::get(&meta, other).unwrap_or("-").to_string(),
+                })
+                .collect();
+            println!("  {}", vals.join("  "));
         }
     }
     if kind.is_none() {

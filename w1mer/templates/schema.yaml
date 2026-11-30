@@ -9,6 +9,9 @@ types:
     id: "{seq:02}"              # 01, 02, ...; children via --parent (05.1, 05.1.1)
     index: [id, title, status, effect]
     states: [todo, done, reviewed, issue]
+    # Which states the scheduler treats as open / archive-eligible.
+    open_states: [todo, issue]
+    closed_states: [done, reviewed]
 
   review:
     dir: "review"
@@ -26,11 +29,12 @@ types:
 
   perf:
     dir: "performance"
-    id: "PERF_{domain}_{seq:02}"   # domain from --domain
-    file: "{id}.md"
+    id: "PERF_{seq:03}"           # domain is metadata; add --domain if useful
+    file: "{id}_{slug}.md"
     index: [id, title, domain, state, doc]
     states: [pending, reviewing, optimizing, retesting, done, shelved]
-    domains: [gc, property, array, coercion, string, call, ic_dispatch, compile]  # semantic order
+    # Optional semantic order for the Domain column, e.g.:
+    # domains: [gc, property, array, coercion, string, call, ic_dispatch, compile]
 
   detail:
     dir: "detail"

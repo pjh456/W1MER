@@ -148,6 +148,12 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
     if road.exists() {
         let text = std::fs::read_to_string(&road)?;
         let rows = crate::roadmap::all_rows(&text);
+        let task = schema.types.get("task");
+        let open_states = task.map(|t| t.open_states.as_slice()).unwrap_or(&[]);
+        let legal_status = |state: &str| match task {
+            Some(t) if !t.states.is_empty() => t.states.iter().any(|s| s == state),
+            _ => matches!(state, "todo" | "done" | "reviewed" | "issue"),
+        };
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for r in &rows {
             *counts.entry(r.id.clone()).or_default() += 1;
@@ -158,8 +164,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                     id = r.id
                 ));
             }
-            let known = ["todo", "done", "reviewed", "issue"];
-            if !known.contains(&r.status()) {
+            if !legal_status(r.status()) {
                 report.error(format!("{} has illegal status {:?}", r.id, r.status()));
             }
         }
@@ -171,7 +176,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
             rows.iter().map(|r| (r.id.as_str(), r)).collect();
         let mut parents_all_closed = Vec::new();
         for row in &rows {
-            if !row.is_open() {
+            if !row.is_open_in(open_states) {
                 continue;
             }
             let prefix = format!("{}.", row.id);
@@ -180,7 +185,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                 .filter(|(id, _)| id.starts_with(&prefix))
                 .map(|(_, r)| r)
                 .collect();
-            if !kids.is_empty() && kids.iter().all(|k| !k.is_open()) {
+            if !kids.is_empty() && kids.iter().all(|k| !k.is_open_in(open_states)) {
                 parents_all_closed.push(row.id.clone());
             }
         }
@@ -188,7 +193,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         let mut label_docs = Vec::new();
         let mut no_card = Vec::new();
         for row in &rows {
-            if row.is_open() {
+            if row.is_open_in(open_states) {
                 let (kind, d) = doc_status(cwd, row.doc());
                 match kind {
                     "missing" => missing_docs.push((row.id.clone(), d)),
@@ -198,7 +203,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                 }
             }
         }
-        let open = rows.iter().filter(|r| r.is_open()).count();
+        let open = rows.iter().filter(|r| r.is_open_in(open_states)).count();
         report.warn(format!(
             "roadmap: {} rows, {open} open, {} closed",
             rows.len(),

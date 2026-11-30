@@ -28,7 +28,6 @@ pub fn state_archive_path(cwd: &Path) -> std::path::PathBuf {
 }
 
 pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
-    let _ = schema;
     let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
     if !road.exists() {
         bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
@@ -38,15 +37,20 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
     let _guard = state::lock(cwd)?;
     let text = std::fs::read_to_string(&road)?;
     let rows = crate::roadmap::all_rows(&text);
+    let task = schema.types.get("task");
+    let open_states = task.map(|t| t.open_states.as_slice()).unwrap_or(&[]);
     let open: BTreeSet<String> = rows
         .iter()
-        .filter(|r| r.is_open())
+        .filter(|r| r.is_open_in(open_states))
         .map(|r| r.id.clone())
         .collect();
 
     let archivable: BTreeSet<String> = rows
         .iter()
-        .filter(|r| matches!(r.status(), "done" | "reviewed"))
+        .filter(|r| match task {
+            Some(t) => t.is_closed_state(r.status()),
+            None => matches!(r.status(), "done" | "reviewed"),
+        })
         .filter(|r| {
             let prefix = format!("{}.", r.id);
             !open.iter().any(|id| id.starts_with(&prefix))

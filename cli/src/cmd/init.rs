@@ -6,6 +6,14 @@ use std::path::Path;
 use crate::assets;
 use crate::util::PLANNING_DIR;
 
+fn project_name(cwd: &Path) -> String {
+    cwd.file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Project")
+        .to_string()
+}
+
 pub fn run(cwd: &Path) -> Result<()> {
     let dst = cwd.join(PLANNING_DIR);
     if dst.exists() {
@@ -15,6 +23,7 @@ pub fn run(cwd: &Path) -> Result<()> {
         }
     }
     std::fs::create_dir_all(&dst)?;
+    let project = project_name(cwd);
 
     for asset in assets::TEMPLATES {
         // asset paths look like `w1mer/ROADMAP.md`; the leading `w1mer/` is
@@ -24,7 +33,13 @@ pub fn run(cwd: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, asset.bytes)
+        let text = String::from_utf8_lossy(asset.bytes);
+        let rendered = if text.contains("{project}") {
+            text.replace("{project}", &project)
+        } else {
+            text.into_owned()
+        };
+        std::fs::write(&path, rendered)
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
     let schema = dst.join("schema.yaml");
@@ -46,6 +61,10 @@ mod tests {
         assert!(tmp.path().join(".w1mer/ROADMAP.md").exists());
         assert!(tmp.path().join(".w1mer/schema.yaml").exists());
         assert!(tmp.path().join(".w1mer/codebase/INDEX.md").exists());
+        let name = tmp.path().file_name().unwrap().to_str().unwrap();
+        let roadmap = std::fs::read_to_string(tmp.path().join(".w1mer/ROADMAP.md")).unwrap();
+        assert!(roadmap.contains(&format!("# {name} — Roadmap")));
+        assert!(!roadmap.contains("{project}"));
         assert!(run(tmp.path()).is_err());
         // An empty existing dir is fine.
         let tmp = tempfile::tempdir().unwrap();

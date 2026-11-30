@@ -1,20 +1,8 @@
 # Performance Work Index (performance/)
 
 > Records per-domain bottleneck reviews, optimization plans, and retest
-> results. Explorers write analysis directly here.
-
-## Domain docs
-
-| Doc | Domain | State |
-|-----|--------|-------|
-| PERF_GC.md | garbage collection | pending |
-| PERF_PROPERTY.md | property / shape / IC | pending |
-| PERF_ARRAY.md | array / index properties | pending |
-| PERF_COERCION.md | coercion | pending |
-| PERF_STRING.md | strings | pending |
-| PERF_CALL.md | calls / frames / closures | pending |
-| PERF_IC_DISPATCH.md | IC / dispatch loop | pending |
-| PERF_COMPILE.md | compile / startup / cache | pending |
+> results. Full benchmark data lives in the record; ROADMAP rows keep only a
+> one-line effect summary.
 
 ## Optimization records
 
@@ -26,9 +14,9 @@
 ## Retest discipline
 
 - Benchmarks are the primary measure; run a focused sub-benchmark (one at a
-  time), compare against baseline.
+  time), compare against the baseline.
 - After each optimization: semantic check (unit tests) + benchmark comparison,
-  record data, mark state.
+  record the data, mark the state.
 
 ## Records (newest first)
 

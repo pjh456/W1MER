@@ -57,6 +57,12 @@ pub struct TypeDef {
     pub index: Vec<String>,
     #[serde(default)]
     pub states: Vec<String>,
+    /// States counted as "open" by schedulers/list ordering.
+    #[serde(default)]
+    pub open_states: Vec<String>,
+    /// States counted as "closed" (eligible for archive).
+    #[serde(default)]
+    pub closed_states: Vec<String>,
     #[serde(default)]
     pub domains: Vec<String>,
     #[serde(rename = "static", default)]
@@ -77,6 +83,24 @@ impl TypeDef {
 
     pub fn first_state(&self) -> &str {
         self.states.first().map(String::as_str).unwrap_or("todo")
+    }
+
+    /// Defaults keep the built-in W1MER task protocol when a project does not
+    /// declare its own open/closed sets.
+    pub fn is_open_state(&self, state: &str) -> bool {
+        if self.open_states.is_empty() {
+            matches!(state, "todo" | "issue")
+        } else {
+            self.open_states.iter().any(|s| s == state)
+        }
+    }
+
+    pub fn is_closed_state(&self, state: &str) -> bool {
+        if self.closed_states.is_empty() {
+            matches!(state, "done" | "reviewed")
+        } else {
+            self.closed_states.iter().any(|s| s == state)
+        }
     }
 }
 
