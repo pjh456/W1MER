@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::assets;
+use crate::cmd::series::{doc_cell_status, review_doc_for, walk};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::util::PLANNING_DIR;
@@ -23,31 +24,6 @@ impl Report {
     }
     fn warn(&mut self, msg: impl Into<String>) {
         self.warns.push(msg.into());
-    }
-}
-
-fn doc_status(cwd: &Path, cell: &str) -> (&'static str, String) {
-    let d = cell.trim();
-    if d.is_empty() || d == "—" || d == "-" {
-        return ("none", d.to_string());
-    }
-    let token = d.split_whitespace().next().unwrap_or(d);
-    let candidates = [
-        cwd.join(token),
-        cwd.join(PLANNING_DIR).join(token),
-        cwd.join(PLANNING_DIR).join("detail").join(token),
-        cwd.join(PLANNING_DIR)
-            .join("detail")
-            .join("explore")
-            .join(token),
-    ];
-    if candidates.iter().any(|p| p.exists()) {
-        return ("ok", d.to_string());
-    }
-    if token.contains('/') {
-        ("missing", d.to_string())
-    } else {
-        ("label", d.to_string())
     }
 }
 
@@ -77,7 +53,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         // Read every candidate file, not the id map: the map silently collapses
         // duplicates, and duplicate ids are exactly what doctor must report.
         let mut files = Vec::new();
-        collect_md(&dir, tdef.recursive, &mut files)?;
+        walk(&dir, tdef.recursive, &mut files)?;
         files.sort();
         let mut ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut no_id: Vec<String> = Vec::new();
@@ -208,7 +184,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         let mut no_card = Vec::new();
         for row in &rows {
             if row.is_open_in(open_states) {
-                let (kind, d) = doc_status(cwd, row.doc());
+                let (kind, d) = doc_cell_status(cwd, row.doc());
                 match kind {
                     "missing" => missing_docs.push((row.id.clone(), d)),
                     "label" => label_docs.push((row.id.clone(), d)),
@@ -227,7 +203,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         // Review doc state must agree with the task row it belongs to.
         let mut review_mismatches = Vec::new();
         for row in &rows {
-            let rel = format!("review/R_{}.md", row.id.replace('.', "_"));
+            let (rel, _) = review_doc_for(cwd, schema, &row.id);
             let path = root.join(&rel);
             let Some(state) = frontmatter::read_meta(&path)
                 .ok()
@@ -516,29 +492,6 @@ fn state_path(cwd: &Path) -> std::path::PathBuf {
     cwd.join(PLANNING_DIR).join(crate::state::STATE_NAME)
 }
 
-fn collect_md(dir: &Path, recursive: bool, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            if recursive {
-                collect_md(&p, recursive, out)?;
-            }
-            continue;
-        }
-        let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if fname == "INDEX.md" || fname == "CHANGES.md" || fname.starts_with('.') {
-            continue;
-        }
-        if p.extension().and_then(|e| e.to_str()) == Some("md") {
-            out.push(p);
-        }
-    }
-    Ok(())
-}
-
 fn walk_count(dir: &Path) -> usize {
     let mut n = 0;
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -562,21 +515,4 @@ pub fn host_dir(host: &str) -> Option<std::path::PathBuf> {
         "codex" => home.join(".codex/agents"),
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn doc_status_kinds() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".w1mer/detail")).unwrap();
-        std::fs::write(tmp.path().join(".w1mer/detail/card.md"), "x").unwrap();
-        assert_eq!(doc_status(tmp.path(), "—").0, "none");
-        assert_eq!(doc_status(tmp.path(), "card.md").0, "ok");
-        assert_eq!(doc_status(tmp.path(), "detail/card.md").0, "ok");
-        assert_eq!(doc_status(tmp.path(), "split/missing.md").0, "missing");
-        assert_eq!(doc_status(tmp.path(), "some label").0, "label");
-    }
 }

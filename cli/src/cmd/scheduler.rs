@@ -9,16 +9,10 @@ use std::path::Path;
 
 use crate::cmd::batch_cmds::dirty_blocker;
 use crate::cmd::roadmap_cmds::{self, task_status};
+use crate::cmd::series::{doc_cell_exists, review_doc_for};
 use crate::git::Git;
 use crate::schema::Schema;
 use crate::state;
-use crate::util::PLANNING_DIR;
-
-fn review_doc(cwd: &Path, task: &str) -> (String, bool) {
-    let rel = format!("review/R_{}.md", task.replace('.', "_"));
-    let exists = cwd.join(PLANNING_DIR).join(&rel).exists();
-    (rel, exists)
-}
 
 /// The ROADMAP row a finished batch should be re-reviewed under.
 ///
@@ -191,7 +185,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
             if task_status(cwd, &target_id).as_deref() != Some("done") {
                 return None;
             }
-            let (doc, exists) = review_doc(cwd, &target_id);
+            let (doc, exists) = review_doc_for(cwd, schema, &target_id);
             let mut value = serde_json::json!({
                 "task": target_id,
                 "status": "done",
@@ -211,16 +205,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
         match row {
             Some(r) => {
                 let doc = r.doc().to_string();
-                let plan = doc != "—"
-                    && !doc.is_empty()
-                    && (cwd.join(PLANNING_DIR).join(&doc).exists()
-                        || cwd.join(PLANNING_DIR).join("detail").join(&doc).exists()
-                        || cwd
-                            .join(PLANNING_DIR)
-                            .join("detail")
-                            .join("explore")
-                            .join(&doc)
-                            .exists());
+                let plan = doc_cell_exists(cwd, &doc);
                 serde_json::json!({
                     "task": r.id,
                     "section": r.section,
@@ -235,7 +220,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
     };
 
     let fixer = issue.as_ref().map(|r| {
-        let (doc, exists) = review_doc(cwd, &r.id);
+        let (doc, exists) = review_doc_for(cwd, schema, &r.id);
         let mut value = slot(Some(r));
         value["review_doc"] = serde_json::json!(doc);
         value["review_exists"] = serde_json::json!(exists);
@@ -274,7 +259,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
     println!("mode: {mode}");
     if mode == "sub" {
         if let Some(row) = &issue {
-            let (doc, _) = review_doc(cwd, &row.id);
+            let (doc, _) = review_doc_for(cwd, schema, &row.id);
             println!(
                 "target:      {}  [{}]  (repair the issues review)",
                 row.id, row.section

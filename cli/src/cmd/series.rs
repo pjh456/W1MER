@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::frontmatter;
-use crate::schema::TypeDef;
+use crate::schema::{Schema, TypeDef};
 use crate::util::PLANNING_DIR;
 
 pub(crate) fn walk(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -56,6 +56,66 @@ pub fn find_file(cwd: &Path, tdef: &TypeDef, id: &str) -> Result<PathBuf> {
         .get(id)
         .cloned()
         .ok_or_else(|| anyhow!("{id} not found"))
+}
+
+/// Classify a ROADMAP `Doc` cell: `ok`, `missing`, `label` or `none`.
+pub fn doc_cell_status(cwd: &Path, cell: &str) -> (&'static str, String) {
+    let d = cell.trim();
+    if d.is_empty() || d == "—" || d == "-" {
+        return ("none", d.to_string());
+    }
+    let token = d.split_whitespace().next().unwrap_or(d);
+    let candidates = [
+        cwd.join(token),
+        cwd.join(PLANNING_DIR).join(token),
+        cwd.join(PLANNING_DIR).join("detail").join(token),
+        cwd.join(PLANNING_DIR)
+            .join("detail")
+            .join("explore")
+            .join(token),
+    ];
+    if candidates.iter().any(|p| p.exists()) {
+        return ("ok", d.to_string());
+    }
+    if token.contains('/') {
+        ("missing", d.to_string())
+    } else {
+        ("label", d.to_string())
+    }
+}
+
+/// Whether a `Doc` cell resolves to a real file.
+pub fn doc_cell_exists(cwd: &Path, cell: &str) -> bool {
+    doc_cell_status(cwd, cell).0 == "ok"
+}
+
+/// Relative path (under `.w1mer/`) of a task's review doc, plus existence.
+///
+/// The review type owns its directory, id and filename pattern; without one,
+/// the built-in `review/R_{roadmap}.md` layout is used.
+pub fn review_doc_for(cwd: &Path, schema: &Schema, task_id: &str) -> (String, bool) {
+    let (dir, file) = match schema.types.get("review") {
+        Some(tdef) => {
+            let roadmap = task_id.replace('.', "_");
+            let id = if tdef.id.contains("{roadmap}") {
+                tdef.id.replace("{roadmap}", &roadmap)
+            } else {
+                next_id(tdef, Some(task_id), None, &[])
+            };
+            let file = tdef
+                .file_pattern()
+                .replace("{id}", &id)
+                .replace("{slug}", &roadmap);
+            (tdef.dir.clone(), file)
+        }
+        None => {
+            let file = format!("R_{}.md", task_id.replace('.', "_"));
+            ("review".to_string(), file)
+        }
+    };
+    let rel = format!("{dir}/{file}");
+    let exists = cwd.join(PLANNING_DIR).join(&rel).exists();
+    (rel, exists)
 }
 
 fn seq_scan(pattern: &str, existing: &[String]) -> Option<String> {
@@ -213,5 +273,52 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(next_id(&review, Some("05.1"), None, &[]), "R_05_1");
+    }
+
+    #[test]
+    fn doc_cell_status_kinds() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".w1mer/detail")).unwrap();
+        std::fs::write(tmp.path().join(".w1mer/detail/card.md"), "x").unwrap();
+        assert_eq!(doc_cell_status(tmp.path(), "—").0, "none");
+        assert_eq!(doc_cell_status(tmp.path(), "card.md").0, "ok");
+        assert_eq!(doc_cell_status(tmp.path(), "detail/card.md").0, "ok");
+        assert_eq!(doc_cell_status(tmp.path(), "split/missing.md").0, "missing");
+        assert_eq!(doc_cell_status(tmp.path(), "some label").0, "label");
+        assert!(doc_cell_exists(tmp.path(), "card.md"));
+        assert!(!doc_cell_exists(tmp.path(), "—"));
+    }
+
+    #[test]
+    fn review_doc_uses_the_schema_type_or_falls_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fallback = Schema::default();
+        assert_eq!(
+            review_doc_for(tmp.path(), &fallback, "05.1"),
+            ("review/R_05_1.md".to_string(), false)
+        );
+
+        let schema = Schema {
+            types: BTreeMap::from([(
+                "review".to_string(),
+                TypeDef {
+                    dir: "audit".into(),
+                    id: "A_{roadmap}".into(),
+                    file: Some("{id}_{slug}.md".into()),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            review_doc_for(tmp.path(), &schema, "05.1"),
+            ("audit/A_05_1_05_1.md".to_string(), false)
+        );
+        std::fs::create_dir_all(tmp.path().join(".w1mer/audit")).unwrap();
+        std::fs::write(tmp.path().join(".w1mer/audit/A_05_1_05_1.md"), "x").unwrap();
+        assert_eq!(
+            review_doc_for(tmp.path(), &schema, "05.1"),
+            ("audit/A_05_1_05_1.md".to_string(), true)
+        );
     }
 }

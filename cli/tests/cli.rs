@@ -376,6 +376,32 @@ fn sub_batch_fix_is_scheduled_for_re_review_in_next_main_batch() {
 }
 
 #[test]
+fn next_and_doctor_honor_a_custom_review_type() {
+    let f = Fixture::new();
+    f.schema_replace("dir: \"review\"", "dir: \"audit\"");
+    f.schema_replace("id: \"R_{roadmap}\"", "id: \"A_{roadmap}\"");
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
+    full_batch(&f, "01", "main");
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["reviewer"]["task"], "01", "{json}");
+    assert_eq!(json["reviewer"]["review_doc"], "audit/A_01.md", "{json}");
+    assert_eq!(json["reviewer"]["exists"], false, "{json}");
+
+    f.ok(&["set", "task", "01", "--state", "reviewed"]);
+    let out = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        out.contains("reviewed but audit/A_01.md is missing"),
+        "{out}"
+    );
+}
+
+#[test]
 fn next_skips_epics_with_open_children() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "史诗"]);
