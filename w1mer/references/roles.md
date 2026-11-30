@@ -94,7 +94,9 @@ the completeness gate.
   internal issue numbers.
 - Updates the ROADMAP row through the CLI:
   `w1mer set task <id> --state done --effect "..."`; full measured results go
-  to the results archive. Never hand-edit ROADMAP.md or STATE.json.
+  to the results archive. Never hand-edit ROADMAP.md or STATE.json. Ancestor
+  rows close (or reopen) automatically when the subtree changes, so never edit
+  a parent row by hand.
 
 ## Explorer
 
@@ -115,7 +117,8 @@ the completeness gate.
   `batch-end` records `delivered_by: fixer` and warns, but does not fail.
 - Fixes **only** what the review doc lists — no new development.
 - After fixing, updates the review doc state and commits. The next main-batch
-  Reviewer re-reviews the fix itself (closed loop).
+  Reviewer re-reviews the fix itself (closed loop). The task row goes to
+  `done` through the CLI; ancestors follow automatically.
 
 ## Interrupt recovery
 

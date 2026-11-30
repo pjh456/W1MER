@@ -12,9 +12,9 @@ state: active
 
 ## Deltas
 
-> One bullet per delta, tagged with the target module doc:
-> `- [gc] contract X moved`. Tags = module names from
-> `codebase/INDEX.md`. Untagged → unassigned.
+> Append with `w1mer delta -m <module> "<what changed>"`, never by hand: the
+> command owns the bullet format, placement and de-duplication. Tags = module
+> names from `codebase/INDEX.md`; untagged deltas show as unassigned.
 > `w1mer sync` shows a grouped preview; `w1mer sync --apply` writes + clears.
 
 - (empty)

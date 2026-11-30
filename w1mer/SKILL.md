@@ -195,23 +195,25 @@ codex), shipped inside the skill. Install the skill (e.g. `npx skills add
 agents and the CLI:
 
 ```sh
-# Prebuilt binary (recommended): download the release for your platform,
-# then install agents + put the binary on PATH
-w1mer install [--host opencode|claude-code|codex|all] [--link] [--bin-dir <dir>]
+# Prebuilt binary (recommended; Linux/macOS): download + verify + install
+curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
 
-# Or build from source
+# Or build from source, then register agents and put the binary on PATH
 cargo install --path cli --locked
+w1mer install [--host opencode|claude-code|codex|all] [--link] [--bin-dir <dir>]
 ```
 
 The CLI is a self-contained Rust binary: the templates and host agent
 definitions above are compiled in, so `init` and `install` need no skill
-directory and no Python. `scripts/w1mer.py` is kept as a reference
+directory and no Python. `w1mer/scripts/w1mer.py` is kept as a reference
 implementation and fallback.
 
 **Skill/binary drift**: the skill text and the binary are distributed
-separately, so at session start run `w1mer require --min <version from this
-skill>`; an `unknown command` error or a failing `require` means the installed
-binary is stale and must be upgraded before doing any orchestration work.
+separately. This skill targets `w1mer >= 0.2.0`; bump this number in the same
+commit that bumps `cli/Cargo.toml`. At session start run
+`w1mer require --min 0.2.0`; an `unknown command` error or a failing `require`
+means the installed binary is stale and must be upgraded before any
+orchestration work.
 
 `install` copies each host's agent definitions to its agent directory
 (opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,

@@ -40,7 +40,8 @@ report.
   `cargo nextest run -p <crate>` + zero new clippy warnings).
 - Commit atomically: one logical change = one commit, semantic message.
 - Set the review doc state to `pending` (awaiting re-review) and the task's
-  ROADMAP row to `done` via `w1mer set task <id> --state done`; report
+  ROADMAP row to `done` via `w1mer set task <id> --state done` (parents close
+  automatically when the subtree finishes); report
   compressed results. The next main-batch Reviewer re-reviews your fixes.
 - Pre-existing problems you find: report to the orchestrator only.
 

@@ -5,8 +5,10 @@
 > `re-rank` follow file order.
 > Within a section, open rows are ranked by `Defer` (desc), then ID.
 > `Defer` counts how many times the task was skipped (`w1mer defer <id>`).
-> Each completed task: mark `[x]` + date + commit, add a one-line measured
-> effect summary and `done`; full data goes to the results archive.
+> Each completed task: `w1mer set task <id> --state done --effect "<one-line
+> measured summary>"`; full data goes to the results archive.
+> Parents close (or reopen) automatically once their whole subtree finishes;
+> never edit parent rows by hand.
 > Insert new items with derived sub-ids (`05.1`, `05.1.2`); never batch-renumber.
 
 ## ID rules

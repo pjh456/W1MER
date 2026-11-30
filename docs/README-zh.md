@@ -19,12 +19,32 @@ w1mer install --host all   # 复制内嵌的 Agent 定义并把 CLI 放进 PATH
 ```
 
 CLI 是单个 Rust 二进制，模板与各宿主 Agent 定义都编译在里面，不依赖 Python
-和 skill 目录。skill 文本与二进制分开分发时，用 `w1mer require --min 0.2.0`
-拦住过期二进制。原 `w1mer/scripts/w1mer.py` 保留为参考实现与回退方案，原
-Python 测试套件同时作为 Rust 二进制的黑盒对拍套件（设置 `W1MER_CLI` 即可）。
+和 skill 目录。`w1mer install` 会把 agent 定义复制到各宿主目录（opencode →
+`~/.config/opencode/agents/`，claude-code → `~/.claude/agents/`，codex →
+`~/.codex/agents/`）并把二进制放进 PATH；`--list` 只显示目标位置。Windows
+用户下载 Release 的 zip，把 `w1mer.exe` 放进 PATH 即可。
+
+常用命令：
+
+```sh
+w1mer init                      # 初始化 .w1mer/
+w1mer next                      # 给出下一批的 reviewer / implementer / explorer
+w1mer batch-start 05            # 记录批次边界、校验角色完整性、拒绝脏工作树
+w1mer show 05 --files           # 已提交改动摘要（默认隐藏 lockfile 等噪音）
+w1mer doctor                    # 档案 / 安装 / 路线图健康检查
+w1mer archive                   # 把已关闭条目搬出热文件
+w1mer require --min 0.2.0       # 拦住过期二进制
+```
+
+skill 文本本身仍要装进宿主的 skill 目录——例如
+`npx skills add pjh456/w1mer -a opencode -g`，或把 `w1mer/` 复制到
+`~/.agents/skills/w1mer/`。CLI 与 skill 一起发版：会话开始时跑
+`w1mer require --min 0.2.0`（本 skill 对应的版本）。
 
 完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
-`min_cli`）见 [`cli/README.md`](../cli/README.md)。
+`min_cli`）见 [`cli/README.md`](../cli/README.md)。原
+`w1mer/scripts/w1mer.py` 保留为参考实现与回退方案，原 Python 测试套件同时
+作为 Rust 二进制的黑盒对拍套件（设置 `W1MER_CLI` 即可）。
 
 ## 为什么我自己造轮子？
 
@@ -132,49 +152,54 @@ W1MER 的 codebase 文档分三层：
 
 所有角色还遵守硬性**阅读预算**（单任务 ≤1200 行、单文件 ≤200 行、定位符号前后约 40 行），并在回报中用 `Read:` 行列出实际读集，便于审计上下文浪费。
 
-每个 **主批次** 中，Reviewer 还承担着观察架构变化的职责，在审查文档里总结一栏简要的架构变化摘要。
+每个 **主批次** 中，Reviewer 还承担着观察架构变化的职责，用
+`w1mer delta -m <模块> "..."` 追加一行架构影响摘要；定期用
+`w1mer sync --apply` 把增量合并进模块文档。
 
 架构文档的更新定期进行，把增量合并进稳定文档并清空变更日志。
-
-## 安装
-
-skill 包是自包含的——安装到宿主机的 skill 目录（如 `npx skills add pjh456/w1mer -a opencode -g`，或直接复制 `w1mer/` 目录），然后注册 host agents 与 CLI：
-
-```sh
-python3 <skill-dir>/scripts/w1mer.py install [--host opencode|claude-code|codex|all]
-                                            [--link] [--bin-dir <dir>]
-```
-
-`install` 会把各 host 的 agent 定义复制到对应 agent 目录（opencode → `~/.config/opencode/agents/`，claude-code → `~/.claude/agents/`，codex → `~/.codex/agents/`），并在 PATH 上安装 `w1mer` 启动器（`--link` 改为 symlink 指向 skill 脚本）。`install --list` 只显示目标位置、不改动任何东西。Windows 上启动器为转发到 skill 脚本的 `.bat`。Codex 以 TOML 读取 agent，并会自动从 `~/.agents/skills/`（USER 作用域）发现 skill 本体。
-
-安装后在项目里跑一次 `w1mer doctor`（批次边界也建议跑）：它以只读方式检查 agent 副本漂移、CLI/PATH 解析、未解析或重复的 id，以及未登记的手写文档。
 
 ## 项目布局
 
 ```
 W1MER/
 ├── README.md           # 本文件（英文版）
-├── docs/               # 范式与操作规范
+├── install.sh          # 一行安装脚本（下载 Release + SHA256 校验）
+├── cli/                # Rust CLI（单 crate，含测试与 release 配置）
+│   ├── src/            #   命令、schema、状态账本、路线图、内嵌资源
+│   └── tests/          #   端到端 CLI 测试
+├── docs/
 │   └── README-zh.md    # 中文版 README
-└── w1mer/              # skill 包（自包含；整体复制即可安装）
+├── .github/workflows/  # CLI 检查 + 跨平台 Release
+└── w1mer/              # skill 包（宿主 Agent + 文档 + 模板）
     ├── SKILL.md        #   skill 入口（Anthropic Agent Skills 格式）
     ├── references/     #   角色 / 调度 / 归档 / codebase / 映射规范
-    ├── templates/      #   .w1mer/ 脚手架 + schema.yaml 注册表
-    ├── scripts/        #   w1mer.py CLI（init/install/new/adopt/doctor/set/defer/re-rank/list/build/sync，批次生命周期 batch-start/batch-end/ensure/role-join/show/status）
-    ├── tests/          #   标准库回归测试（无额外依赖）
-    └── hosts/          #   宿主特定的 agent 定义
-        ├── opencode/   #     .opencode/agent/*.md（install → ~/.config/opencode/agents/）
-        ├── claude-code/    #   .claude/agents/*.md
-        └── codex/      #     .codex/agents/*.toml（install → ~/.codex/agents/）
+    ├── templates/      #   .w1mer/ 脚手架 + schema.yaml 注册表（编译进二进制）
+    ├── scripts/        #   w1mer.py — 参考实现 / 回退方案
+    ├── tests/          #   黑盒套件（同时作为 Rust 对拍套件）
+    └── hosts/          #   宿主特定的 agent 定义（编译进二进制）
+        ├── opencode/   #     .md agent → ~/.config/opencode/agents/
+        ├── claude-code/ #    .md agent → ~/.claude/agents/
+        └── codex/      #     .toml agent → ~/.codex/agents/
 ```
 
 ## 开发
 
-CLI 带一套只用标准库的回归测试（序列 id、`adopt`、恢复账目、`doctor`）：
+```sh
+cd cli
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test                       # 单元 + 端到端
+cargo build --release
+```
+
+原 Python 套件仍可作为 Rust 二进制的黑盒对拍：
 
 ```sh
-cd w1mer && python3 -m unittest discover -s tests -v
+cd w1mer && W1MER_CLI=../cli/target/release/w1mer python3 -m unittest discover -s tests -v
 ```
+
+发布由推送 `v*` 标签触发；工作流会校验标签与 `cli/Cargo.toml` 版本一致，
+产出 Linux（gnu + musl）、macOS、Windows 包并附 SHA256。
 
 ## 状态
 

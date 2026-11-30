@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Regression tests for the w1mer CLI (stdlib only).
 
-Run from the skill package root:
+Run from the skill package root against the reference Python CLI:
 
     python3 -m unittest discover -s tests -v
+
+Point `W1MER_CLI` at the Rust binary to run the same suite as a parity check:
+
+    W1MER_CLI=../cli/target/release/w1mer python3 -m unittest discover -s tests -v
 """
 
 import json

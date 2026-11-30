@@ -25,14 +25,34 @@ w1mer install --host all   # copy the embedded agent definitions + put the CLI o
 
 The CLI is a single Rust binary with the templates and host agent definitions
 compiled in, so it works without Python and without the skill directory.
-`w1mer require --min 0.2.0` catches a stale binary when the skill text and the
-binary are upgraded separately. The original `w1mer/scripts/w1mer.py` is kept
-as a reference implementation and fallback; the Python test suite doubles as a
-black-box parity harness against the Rust binary (`W1MER_CLI=... python3 -m
-unittest discover -s tests`).
+`w1mer install` copies the agent definitions into each host's directory
+(opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,
+codex → `~/.codex/agents/`) and puts the binary on PATH; `--list` shows the
+targets without changing anything. On Windows, download the release zip and
+put `w1mer.exe` on PATH.
 
-See [`cli/README.md`](cli/README.md) for the full command surface and the
-optional schema keys (`gates`, `show_exclude`, `frozen_sections`, `min_cli`).
+Core commands:
+
+```sh
+w1mer init                      # scaffold .w1mer/
+w1mer next                      # reviewer / implementer / explorer for the next batch
+w1mer batch-start 05            # record the boundary, gate completeness, refuse a dirty tree
+w1mer show 05 --files           # committed diff summary (lockfiles hidden)
+w1mer doctor                    # archive / install / roadmap health
+w1mer archive                   # move closed trees out of the hot files
+w1mer require --min 0.2.0       # fail on a stale binary
+```
+
+The skill text itself still installs into your harness's skill directory —
+e.g. `npx skills add pjh456/w1mer -a opencode -g`, or copy `w1mer/` to
+`~/.agents/skills/w1mer/`. The CLI and the skill are versioned together: run
+`w1mer require --min 0.2.0` (the version this skill targets) at session start.
+
+The full surface and the optional schema keys (`gates`, `show_exclude`,
+`frozen_sections`, `min_cli`) are in [`cli/README.md`](cli/README.md). The
+original `w1mer/scripts/w1mer.py` is kept as a reference implementation and
+fallback; the Python test suite doubles as a black-box parity harness against
+the Rust binary (`W1MER_CLI=... python3 -m unittest discover -s tests`).
 
 ## Why I built my own wheel
 
@@ -199,65 +219,57 @@ Every role also follows a hard **read budget** (≤1200 lines per task, ≤200
 lines per file, ~40 lines around a located symbol) and reports its actual
 read set as a `Read:` line, so context waste is auditable.
 
-In every **main batch**, the Reviewer also watches for architecture changes,
-summarizing a brief architecture-impact note in the review document.
+In every **main batch**, the Reviewer also watches for architecture changes and
+records a one-line delta with `w1mer delta -m <module> "..."`; a periodic
+`w1mer sync --apply` folds those deltas into the module docs.
 
 Architecture docs are updated periodically: increments are merged into the
 stable documents and the changelog is cleared.
-
-## Install
-
-The skill package is self-contained — install it into your host's skill
-directory (e.g. `npx skills add pjh456/w1mer -a opencode -g`, or copy the
-`w1mer/` directory), then register the host agents and the CLI:
-
-```sh
-python3 <skill-dir>/scripts/w1mer.py install [--host opencode|claude-code|codex|all]
-                                            [--link] [--bin-dir <dir>]
-```
-
-`install` copies each host's agent definitions into its agent directory
-(opencode → `~/.config/opencode/agents/`, claude-code → `~/.claude/agents/`,
-codex → `~/.codex/agents/`) and puts a `w1mer` launcher on PATH (symlink the
-skill script with `--link`). `install --list` shows the target locations
-without changing anything. On Windows the launcher is a `.bat` that forwards
-to the skill script. Codex reads agents as TOML files and discovers the skill
-itself from `~/.agents/skills/` (USER scope) automatically.
-
-Run `w1mer doctor` inside the project after installing (and at batch
-boundaries): it reports agent-copy drift, CLI/PATH resolution, unresolved or
-duplicate ids, and unindexed hand-written documents, without modifying
-anything.
 
 ## Project layout
 
 ```
 W1MER/
 ├── README.md           # this file (English)
-├── docs/               # READMEs
+├── install.sh          # one-line installer (Release download + SHA256)
+├── cli/                # the Rust CLI (single crate; tests + release profile)
+│   ├── src/            #   commands, schema, state ledger, roadmap, assets
+│   └── tests/          #   end-to-end CLI tests
+├── docs/
 │   └── README-zh.md    # Chinese README
-└── w1mer/              # the skill package (self-contained; install whole dir)
+├── .github/workflows/  # CLI checks + cross-platform Release
+└── w1mer/              # the skill package (host agents + docs + templates)
     ├── SKILL.md        #   skill entry (Anthropic Agent Skills format)
     ├── references/     #   roles / scheduling / archive / codebase / mapping specs
-    ├── templates/      #   .w1mer/ scaffold + schema.yaml registry
-    ├── scripts/        #   w1mer.py CLI (init/install/new/adopt/doctor/set/defer/re-rank/
-    │                   #   list/build/sync, batch lifecycle batch-start/batch-end/
-    │                   #   ensure/role-join/show/status)
-    ├── tests/          #   stdlib regression tests (no extra dependencies)
-    └── hosts/          #   host-specific agent definitions
-        ├── opencode/   #     .opencode/agent/*.md (install → ~/.config/opencode/agents/)
-        ├── claude-code/    #   .claude/agents/*.md
-        └── codex/      #     .codex/agents/*.toml (install → ~/.codex/agents/)
+    ├── templates/      #   .w1mer/ scaffold + schema.yaml registry (embedded in the binary)
+    ├── scripts/        #   w1mer.py — reference implementation / fallback
+    ├── tests/          #   black-box suite (also used as Rust parity harness)
+    └── hosts/          #   host-specific agent definitions (embedded in the binary)
+        ├── opencode/   #     .md agents → ~/.config/opencode/agents/
+        ├── claude-code/ #    .md agents → ~/.claude/agents/
+        └── codex/      #     .toml agents → ~/.codex/agents/
 ```
 
 ## Development
 
-The CLI has a stdlib-only regression suite (sequence ids, `adopt`, recovery
-bookkeeping, `doctor`):
+```sh
+cd cli
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test                       # unit + end-to-end
+cargo build --release
+```
+
+The original Python suite still runs as a black-box parity harness against the
+Rust binary:
 
 ```sh
-cd w1mer && python3 -m unittest discover -s tests -v
+cd w1mer && W1MER_CLI=../cli/target/release/w1mer python3 -m unittest discover -s tests -v
 ```
+
+Releases are produced by pushing a `v*` tag; the workflow refuses a tag that
+does not match `cli/Cargo.toml` and publishes Linux (gnu + musl), macOS and
+Windows archives with SHA256 checksums.
 
 ## Status
 

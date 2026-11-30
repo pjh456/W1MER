@@ -1,6 +1,6 @@
 # w1mer CLI (Rust)
 
-Single-binary replacement for `scripts/w1mer.py`. Templates and host agent
+Single-binary replacement for `w1mer/scripts/w1mer.py`. Templates and host agent
 definitions are compiled into the binary, so a downloaded release needs no
 skill directory and no Python.
 
@@ -10,9 +10,16 @@ Prebuilt binaries are attached to every `v*` tag
 (`x86_64`/`aarch64` Linux, `x86_64`/`aarch64` macOS, `x86_64` Windows):
 
 ```sh
+# Linux / macOS: detects the platform, verifies SHA256, installs to ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
+
+# or grab a specific asset by hand
 curl -fsSL https://github.com/pjh456/W1MER/releases/download/v0.2.0/w1mer-v0.2.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
 sudo install -m755 w1mer-v0.2.0-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
 ```
+
+Windows: download `w1mer-v0.2.0-x86_64-pc-windows-msvc.zip` and put
+`w1mer.exe` on `PATH` (the shell installer is POSIX-only).
 
 Or build from source:
 
@@ -37,7 +44,7 @@ Everything the Python CLI did, plus:
 | `next [--json]` | Prints the reviewer / implementer / explorer table, or `resume` if a batch is open. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
 | `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
 | `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
-| `show --files / --lines / show_exclude` | Protects the reviewer's read budget: hides lockfiles/generated blobs by default and slices a file to `A:B`. |
+| `show --files / --all-files / --lines / show_exclude` | Protects the reviewer's read budget: lists changed paths, hides lockfiles/generated blobs by default (`--all-files` to see them), and slices a file to `A:B`. |
 | `commits` | Lists every commit in `base..end`, including hook-generated ones. |
 | `delta -m <module> "..."` | Appends one architecture-impact delta to `CHANGES.md` with the correct bullet format, placement and de-duplication. |
 | `set task` ancestor sync | Closing the last open child closes its ancestors (`reviewed` if the whole subtree is reviewed, else `done`); reopening a child reopens closed ancestors. Effect cells get a one-line note. `--no-auto-parent` disables it. |

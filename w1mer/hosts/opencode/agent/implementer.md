@@ -114,7 +114,8 @@ agent compiles or writes code while you work.
   internal issue numbers.
 - Update the task's ROADMAP row through the CLI:
   `w1mer set task <id> --state done --effect "<one-line measured effect>"`.
-  Write full measured results to the results archive. Never hand-edit
+  Parents close automatically once their whole subtree is finished; never
+  edit parent rows by hand. Write full measured results to the results archive. Never hand-edit
   ROADMAP.md or `.w1mer/STATE.json`.
 - Pre-existing problems you find: report to the orchestrator only, never into
   archive documents.
