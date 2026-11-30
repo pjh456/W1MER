@@ -10,6 +10,15 @@ pub fn roadmap_path(cwd: &Path) -> std::path::PathBuf {
     cwd.join(PLANNING_DIR).join("ROADMAP.md")
 }
 
+/// Current ROADMAP status of one task row, if it exists.
+pub fn task_status(cwd: &Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(roadmap_path(cwd)).ok()?;
+    crate::roadmap::all_rows(&text)
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(|r| r.status().to_string())
+}
+
 pub struct SetTaskArgs<'a> {
     pub id: &'a str,
     pub state: Option<&'a str>,

@@ -369,7 +369,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
     // 6. CHANGES.md backlog: too many un-compacted lines means sync never ran.
     let changes = root.join("detail").join("CHANGES.md");
     if let Ok(text) = std::fs::read_to_string(&changes) {
-        let deltas = crate::cmd::archive_cmds::parse_deltas(&text);
+        let deltas = crate::cmd::codebase::parse_deltas(&text);
         let lines = text.lines().count();
         if deltas.len() > 50 {
             report.warn(format!(

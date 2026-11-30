@@ -11,9 +11,10 @@ use std::path::PathBuf;
 
 use w1mer::cmd;
 use w1mer::cmd::archive_cmds::{AdoptArgs, NewArgs};
-use w1mer::cmd::batch_cmds::{EndArgs, ShowArgs, StartArgs};
+use w1mer::cmd::batch_cmds::{EndArgs, StartArgs};
 use w1mer::cmd::install::InstallArgs;
 use w1mer::cmd::roadmap_cmds::SetTaskArgs;
+use w1mer::cmd::show::ShowArgs;
 use w1mer::schema::Schema;
 use w1mer::state::BatchType;
 use w1mer::util;
@@ -340,7 +341,7 @@ fn real_main() -> Result<i32> {
         )?,
         Cmd::RoleJoin { task, role } => cmd::batch_cmds::run_role_join(&cwd, task, role)?,
         Cmd::Status { json } => cmd::batch_cmds::run_status(&cwd, *json)?,
-        Cmd::Next { json } => cmd::batch_cmds::run_next(&cwd, &schema, *json)?,
+        Cmd::Next { json } => cmd::scheduler::run_next(&cwd, &schema, *json)?,
         Cmd::Show {
             task,
             stat,
@@ -354,7 +355,7 @@ fn real_main() -> Result<i32> {
                 bail!("--at must be base or end");
             }
             let lines = lines.as_deref().map(parse_lines).transpose()?;
-            cmd::batch_cmds::run_show(
+            cmd::show::run_show(
                 &cwd,
                 &schema,
                 &ShowArgs {
@@ -368,7 +369,7 @@ fn real_main() -> Result<i32> {
                 },
             )?
         }
-        Cmd::Commits { task } => cmd::batch_cmds::run_commits(&cwd, task)?,
+        Cmd::Commits { task } => cmd::show::run_commits(&cwd, task)?,
         Cmd::New {
             kind,
             parent,
@@ -475,9 +476,9 @@ fn real_main() -> Result<i32> {
         Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd)?,
         Cmd::Build => cmd::archive_cmds::run_build(&cwd, &schema)?,
         Cmd::Delta { module, text } => {
-            cmd::archive_cmds::run_delta(&cwd, &schema, module.as_deref(), text)?
+            cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?
         }
-        Cmd::Sync { apply } => cmd::archive_cmds::run_sync(&cwd, &schema, *apply)?,
+        Cmd::Sync { apply } => cmd::codebase::run_sync(&cwd, &schema, *apply)?,
         Cmd::Doctor { json, verbose } => return cmd::doctor::run(&cwd, &schema, *json, *verbose),
         Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,
         Cmd::Require { .. } => unreachable!(),
