@@ -242,6 +242,24 @@ fn sub_batch_requires_a_fixer_only() {
 }
 
 #[test]
+fn batch_end_rebuilds_stale_indexes() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
+    assert!(
+        !f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
+        "fixture INDEX should still be stale before batch-end"
+    );
+
+    f.ok(&["batch-end", "01"]);
+    assert!(
+        f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
+        "batch-end did not rebuild detail/INDEX.md"
+    );
+}
+
+#[test]
 fn dirty_tree_blocks_boundaries_but_not_ensure() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);

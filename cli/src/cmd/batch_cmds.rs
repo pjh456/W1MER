@@ -96,6 +96,10 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
     }
     // The gate runs inside start_task and may refuse; only persist on success.
     state::start_task(&mut st, args.task, args.kind, &head, true)?;
+    // Batch boundaries are the safe place to catch up stale INDEX files:
+    // `.w1mer/` is excluded from the dirty check, and agents routinely forget
+    // the explicit `w1mer build` before committing.
+    crate::cmd::build::build_inner_quiet(cwd, schema)?;
     state::save_locked(cwd, &mut st)?;
     println!(
         "batch-start {}  base={}  type={}",
@@ -155,6 +159,9 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     entry.end = Some(head.clone());
     entry.ended = Some(now_iso());
     let warning = entry.annotate_delivery();
+    // Close the batch with every `.w1mer/*/INDEX.md` already up to date. The
+    // build writes only `.w1mer/`, which the dirty check above ignores.
+    crate::cmd::build::build_inner_quiet(cwd, schema)?;
     state::save_locked(cwd, &mut st)?;
     println!("batch-end {}  end={}", args.task, git.short(&head));
     if let Some(w) = warning {
