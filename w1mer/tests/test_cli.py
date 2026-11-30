@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = os.environ.get("W1MER_CLI") or str(ROOT / "scripts" / "w1mer.py")
 if os.environ.get("W1MER_CLI"):
     CLI_CMD = shlex.split(CLI)
+    # Tests run the CLI inside temporary folders, so a relative `W1MER_CLI`
+    # (as the docs show) must be pinned against the invocation directory.
+    if not os.path.isabs(CLI_CMD[0]) and os.path.exists(CLI_CMD[0]):
+        CLI_CMD[0] = os.path.abspath(CLI_CMD[0])
 else:
     CLI_CMD = [sys.executable, CLI]
 
