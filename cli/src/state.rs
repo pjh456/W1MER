@@ -240,16 +240,10 @@ pub fn start_task(
     head: &str,
     gate: bool,
 ) -> Result<()> {
-    let prev = state.current.clone();
-    if let Some(prev) = prev {
+    if let Some(prev) = state.current.clone() {
         if prev != task {
-            if let Some(entry) = state.tasks.get_mut(&prev) {
-                if entry.end.is_none() {
-                    entry.end = Some(head.to_string());
-                    entry.ended = Some(now_iso());
-                    entry.annotate_delivery();
-                }
-            }
+            // Gate first, mutate second: a refused start must not close the
+            // previous task, or the missing role could never join afterwards.
             if gate {
                 let missing = state
                     .tasks
@@ -263,6 +257,13 @@ pub fn start_task(
                          repair it via sub-batch {prev}.1 before starting {task}",
                         missing.join(", ")
                     );
+                }
+            }
+            if let Some(entry) = state.tasks.get_mut(&prev) {
+                if entry.end.is_none() {
+                    entry.end = Some(head.to_string());
+                    entry.ended = Some(now_iso());
+                    entry.annotate_delivery();
                 }
             }
         }
@@ -307,5 +308,35 @@ mod tests {
         assert!(start_task(&mut st, "02", BatchType::Main, "cccc", true).is_err());
         // A repair sub-id is allowed past the gate.
         start_task(&mut st, "01.1", BatchType::Sub, "cccc", true).unwrap();
+    }
+
+    #[test]
+    fn refused_start_leaves_previous_batch_open() {
+        let mut st = State::default();
+        start_task(&mut st, "01", BatchType::Main, "aaaa", true).unwrap();
+        st.tasks
+            .get_mut("01")
+            .unwrap()
+            .roles
+            .get_mut("reviewer")
+            .unwrap()
+            .joined = true;
+
+        assert!(start_task(&mut st, "02", BatchType::Main, "bbbb", true).is_err());
+
+        let prev = &st.tasks["01"];
+        assert!(prev.end.is_none(), "refused start closed the previous task");
+        assert!(prev.delivered_by.is_none());
+        // The missing roles can still join and finish the batch.
+        for role in ["implementer", "explorer"] {
+            st.tasks
+                .get_mut("01")
+                .unwrap()
+                .roles
+                .get_mut(role)
+                .unwrap()
+                .joined = true;
+        }
+        assert!(st.tasks["01"].missing_roles().is_empty());
     }
 }
