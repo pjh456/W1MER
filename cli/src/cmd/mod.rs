@@ -1,11 +1,16 @@
+pub mod adopt;
 pub mod archive_cmd;
-pub mod archive_cmds;
 pub mod batch_cmds;
+pub mod build;
 pub mod codebase;
 pub mod doctor;
 pub mod gate;
 pub mod init;
 pub mod install;
+pub mod list;
+pub mod new;
 pub mod roadmap_cmds;
 pub mod scheduler;
+pub mod series;
+pub mod set;
 pub mod show;

@@ -10,9 +10,10 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use w1mer::cmd;
-use w1mer::cmd::archive_cmds::{AdoptArgs, NewArgs};
+use w1mer::cmd::adopt::AdoptArgs;
 use w1mer::cmd::batch_cmds::{EndArgs, StartArgs};
 use w1mer::cmd::install::InstallArgs;
+use w1mer::cmd::new::NewArgs;
 use w1mer::cmd::roadmap_cmds::SetTaskArgs;
 use w1mer::cmd::show::ShowArgs;
 use w1mer::schema::Schema;
@@ -403,7 +404,7 @@ fn real_main() -> Result<i32> {
             domain,
             state,
             section,
-        } => cmd::archive_cmds::run_new(
+        } => cmd::new::run_new(
             &cwd,
             &schema,
             &NewArgs {
@@ -429,7 +430,7 @@ fn real_main() -> Result<i32> {
             no_build,
             all,
             include_referenced,
-        } => cmd::archive_cmds::run_adopt(
+        } => cmd::adopt::run_adopt(
             &cwd,
             &schema,
             &AdoptArgs {
@@ -481,7 +482,7 @@ fn real_main() -> Result<i32> {
                 if section.is_some() || effect.is_some() || *register_if_missing {
                     bail!("--effect/--section/--register-if-missing only apply to task rows");
                 }
-                cmd::archive_cmds::run_set(&cwd, &schema, kind, id, state.as_deref())?
+                cmd::set::run_set(&cwd, &schema, kind, id, state.as_deref())?
             }
         }
         Cmd::List {
@@ -495,7 +496,7 @@ fn real_main() -> Result<i32> {
             json,
         } => {
             let shown = cmd::roadmap_cmds::shown_states(*all, *todo, *done, *issue, *reviewed);
-            cmd::archive_cmds::run_list(
+            cmd::list::run_list(
                 &cwd,
                 &schema,
                 kind.as_deref(),
@@ -506,7 +507,7 @@ fn real_main() -> Result<i32> {
         }
         Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,
         Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd)?,
-        Cmd::Build => cmd::archive_cmds::run_build(&cwd, &schema)?,
+        Cmd::Build => cmd::build::run_build(&cwd, &schema)?,
         Cmd::Delta { module, text } => {
             cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?
         }

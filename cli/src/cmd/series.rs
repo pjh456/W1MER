@@ -1,0 +1,217 @@
+//! Series primitives shared by `new`, `adopt`, `set`, `build` and `list`.
+//!
+//! Content files are the source of truth; ids come from the schema registry.
+
+use anyhow::{anyhow, bail, Result};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::frontmatter;
+use crate::schema::TypeDef;
+use crate::util::PLANNING_DIR;
+
+pub(crate) fn walk(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            if recursive {
+                walk(&p, recursive, out)?;
+            }
+            continue;
+        }
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name == "INDEX.md" || name == "CHANGES.md" || name.starts_with('.') {
+            continue;
+        }
+        if p.extension().and_then(|e| e.to_str()) == Some("md") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// `{id -> path}` for a type. Later files win, matching the Python scan order.
+pub fn collect_files(cwd: &Path, tdef: &TypeDef) -> Result<BTreeMap<String, PathBuf>> {
+    let dir = cwd.join(PLANNING_DIR).join(&tdef.dir);
+    let mut paths = Vec::new();
+    walk(&dir, tdef.recursive, &mut paths)?;
+    let mut out = BTreeMap::new();
+    for p in paths {
+        let meta = frontmatter::read_meta(&p)?;
+        if let Some(id) = frontmatter::get(&meta, "id") {
+            out.insert(id.to_string(), p);
+        }
+    }
+    Ok(out)
+}
+
+pub fn find_file(cwd: &Path, tdef: &TypeDef, id: &str) -> Result<PathBuf> {
+    collect_files(cwd, tdef)?
+        .get(id)
+        .cloned()
+        .ok_or_else(|| anyhow!("{id} not found"))
+}
+
+fn seq_scan(pattern: &str, existing: &[String]) -> Option<String> {
+    let start = pattern.find("{seq:")?;
+    let rest = &pattern[start + 5..];
+    let close = rest.find('}')?;
+    let width: usize = rest[..close].parse().ok()?;
+    let prefix = &pattern[..start];
+    let suffix = &rest[close + 1..];
+    let re = regex::Regex::new(&format!(
+        r"^{}(\d+){}$",
+        regex::escape(prefix),
+        regex::escape(suffix)
+    ))
+    .ok()?;
+    let max = existing
+        .iter()
+        .filter_map(|e| re.captures(e))
+        .filter_map(|c| c[1].parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    Some(format!(
+        "{prefix}{:0width$}{suffix}",
+        max + 1,
+        width = width
+    ))
+}
+
+/// Next id for a type. `{roadmap}` derives from the parent; `{seq:N}`
+/// auto-increments; `{domain}` is substituted.
+pub fn next_id(
+    tdef: &TypeDef,
+    parent: Option<&str>,
+    domain: Option<&str>,
+    existing: &[String],
+) -> String {
+    let pattern = &tdef.id;
+    if let Some(parent) = parent {
+        if pattern.contains("{roadmap}") {
+            return pattern.replace("{roadmap}", &parent.replace('.', "_"));
+        }
+    }
+    let mut pat = pattern.clone();
+    if let Some(d) = domain {
+        pat = pat.replace("{domain}", d);
+    }
+    seq_scan(&pat, existing).unwrap_or(pat)
+}
+
+pub fn preorder_sort(ids: Vec<String>, domains: &[String]) -> Vec<String> {
+    // Mirrors the Python key `(prefix, numbers, id)`, with perf domains ranked
+    // first in their declared semantic order. `R_B048` therefore sorts after
+    // every `R_<digits>` id, exactly as before.
+    static NUM_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static PERF_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let num_re = NUM_RE.get_or_init(|| regex::Regex::new(r"\d+").unwrap());
+    let perf_re = PERF_RE.get_or_init(|| regex::Regex::new(r"^PERF_(\w+)_(\d+)$").unwrap());
+
+    let mut keyed: Vec<(u8, usize, String, Vec<u64>, String)> = ids
+        .into_iter()
+        .map(|id| {
+            if !domains.is_empty() {
+                if let Some(c) = perf_re.captures(&id) {
+                    let dom = &c[1];
+                    let seq: u64 = c[2].parse().unwrap_or(0);
+                    let idx = domains
+                        .iter()
+                        .position(|d| d == dom)
+                        .unwrap_or(domains.len());
+                    return (0, idx, String::new(), vec![seq], id.clone());
+                }
+            }
+            let prefix = id
+                .split(|c: char| c.is_ascii_digit())
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let nums: Vec<u64> = num_re
+                .find_iter(&id)
+                .filter_map(|m| m.as_str().parse().ok())
+                .collect();
+            (1, 0, prefix, nums, id.clone())
+        })
+        .collect();
+    keyed.sort();
+    keyed.into_iter().map(|(_, _, _, _, id)| id).collect()
+}
+
+fn builtin_template(kind: &str, zh: bool) -> &'static str {
+    match (kind, zh) {
+        ("review", true) => "# Review {id}\n\n## 结论\n\n（一段话）\n\n## 问题清单\n\n无\n\n## 核查\n\n## 方法与限制\n",
+        ("review", false) => "# Review {id}\n\nStatus: {state}\n\n## Conclusion\n\n(one paragraph)\n\n## Findings\n\n- \n",
+        ("bug", true) => "# Bug {id}\n\n## 现象\n\n## 根因\n\n## 修复\n\n## 验证\n\n## 回归风险\n",
+        ("bug", false) => "# Bug {id}\n\nStatus: {state}\n\n## Symptom\n\n(what fails / error message)\n\n## Root cause\n\n(diagnosis)\n\n## Fix\n\n(approach)\n",
+        ("detail", true) => "# Detail {id}\n\n## 结论\n\n## 现状与约束\n\n## 方案\n\n## 改动范围\n\n## 验收\n\n## 风险与遗留\n",
+        ("detail", false) => "# Detail {id}\n\nStatus: {state}\n\n(body)\n",
+        ("perf", true) => "# PERF {id}\n\n## 瓶颈\n\n## 方案\n\n## 数据\n\n## 结论\n\n## 复现\n",
+        ("perf", false) => "# PERF {id}\n\nStatus: {state}\n\n## Bottleneck\n\n## Approach\n\n## Expected value\n",
+        ("results", true) => "# {id}\n\n## 本段结论\n\n## 数据\n\n## 与基线对比\n\n## 异常\n",
+        (_, true) => "# {id}\n\n",
+        (_, false) => "# {id}\n\n",
+    }
+}
+
+/// Render the body for a new entry: project override first, then built-in.
+pub(crate) fn body_for(
+    cwd: &Path,
+    kind: &str,
+    zh: bool,
+    id: &str,
+    state: &str,
+    title: &str,
+) -> Result<String> {
+    let override_path = cwd
+        .join(PLANNING_DIR)
+        .join("templates")
+        .join(format!("{kind}.md"));
+    let src = if override_path.exists() {
+        std::fs::read_to_string(&override_path)?
+    } else {
+        builtin_template(kind, zh).to_string()
+    };
+    Ok(src
+        .replace("{id}", id)
+        .replace("{state}", state)
+        .replace("{title}", title))
+}
+
+pub(crate) fn valid_state(tdef: &TypeDef, state: &str) -> Result<()> {
+    if !tdef.states.is_empty() && !tdef.states.iter().any(|s| s == state) {
+        bail!("state '{state}' not in [{}]", tdef.states.join(", "));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sequence_ids() {
+        let tdef = TypeDef {
+            dir: "detail".into(),
+            id: "{seq:02}".into(),
+            ..Default::default()
+        };
+        assert_eq!(next_id(&tdef, Some("231.14"), None, &[]), "01");
+        assert_eq!(
+            next_id(&tdef, None, None, &["01".into(), "07".into()]),
+            "08"
+        );
+        let review = TypeDef {
+            dir: "review".into(),
+            id: "R_{roadmap}".into(),
+            ..Default::default()
+        };
+        assert_eq!(next_id(&review, Some("05.1"), None, &[]), "R_05_1");
+    }
+}
