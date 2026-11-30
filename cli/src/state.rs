@@ -1,0 +1,311 @@
+//! `.w1mer/STATE.json`: the batch ledger and role liveness.
+//!
+//! Machine-maintained. Every mutation takes `.w1mer/.lock` (advisory, cross
+//! platform through `fs2`) and writes temp-file + rename, so readers never see
+//! a torn file. `base`/`end` are first-write-wins, which is what makes the
+//! sub-agent startup ritual idempotent.
+
+use anyhow::{bail, Context, Result};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize, Serializer};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
+
+use crate::util::{now_iso, PLANNING_DIR};
+
+pub const STATE_NAME: &str = "STATE.json";
+pub const LOCK_NAME: &str = ".lock";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BatchType {
+    #[default]
+    Main,
+    Sub,
+}
+
+impl BatchType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BatchType::Main => "main",
+            BatchType::Sub => "sub",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "main" => Some(BatchType::Main),
+            "sub" => Some(BatchType::Sub),
+            _ => None,
+        }
+    }
+
+    /// Expected roles for the completeness gate.
+    pub fn expected_roles(self) -> &'static [&'static str] {
+        match self {
+            BatchType::Main => &["reviewer", "implementer", "explorer"],
+            BatchType::Sub => &["reviewer", "fixer"],
+        }
+    }
+}
+
+impl Serialize for BatchType {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for BatchType {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let raw = String::deserialize(d)?;
+        Ok(BatchType::parse(&raw).unwrap_or(BatchType::Main))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RoleInfo {
+    #[serde(default)]
+    pub joined: bool,
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskEntry {
+    #[serde(rename = "type", default)]
+    pub kind: BatchType,
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub end: Option<String>,
+    #[serde(default)]
+    pub roles: BTreeMap<String, RoleInfo>,
+    #[serde(default)]
+    pub started: Option<String>,
+    #[serde(default)]
+    pub ended: Option<String>,
+    #[serde(default)]
+    pub delivered_by: Option<String>,
+    #[serde(default)]
+    pub missing_roles: Option<Vec<String>>,
+    #[serde(default)]
+    pub also_joined: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl TaskEntry {
+    pub fn new(kind: BatchType) -> Self {
+        let mut roles = BTreeMap::new();
+        for r in kind.expected_roles() {
+            roles.insert((*r).to_string(), RoleInfo::default());
+        }
+        TaskEntry {
+            kind,
+            base: None,
+            end: None,
+            roles,
+            started: Some(now_iso()),
+            ended: None,
+            delivered_by: None,
+            missing_roles: None,
+            also_joined: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    pub fn missing_roles(&self) -> Vec<String> {
+        self.kind
+            .expected_roles()
+            .iter()
+            .filter(|r| !self.roles.get(**r).map(|i| i.joined).unwrap_or(false))
+            .map(|r| (*r).to_string())
+            .collect()
+    }
+
+    pub fn joined(&self, role: &str) -> bool {
+        self.roles.get(role).map(|i| i.joined).unwrap_or(false)
+    }
+
+    /// Record how a main batch actually finished. Returns a warning, never blocks.
+    pub fn annotate_delivery(&mut self) -> Option<String> {
+        if self.kind != BatchType::Main {
+            return None;
+        }
+        let fixer = self.joined("fixer");
+        let missing = self.missing_roles();
+        if fixer && !missing.is_empty() {
+            self.delivered_by = Some("fixer".into());
+            self.missing_roles = Some(missing.clone());
+            return Some(format!(
+                "main batch delivered by fixer (missing roles: {})",
+                missing.join(", ")
+            ));
+        }
+        if fixer {
+            self.also_joined = Some("fixer".into());
+            return None;
+        }
+        if !missing.is_empty() {
+            self.delivered_by = Some("incomplete".into());
+            return Some(format!(
+                "main batch closed INCOMPLETE (missing roles: {})",
+                missing.join(", ")
+            ));
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct State {
+    #[serde(default = "one")]
+    pub version: u32,
+    #[serde(default)]
+    pub updated: Option<String>,
+    #[serde(default)]
+    pub current: Option<String>,
+    #[serde(default)]
+    pub tasks: BTreeMap<String, TaskEntry>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            version: 1,
+            updated: None,
+            current: None,
+            tasks: BTreeMap::new(),
+        }
+    }
+}
+
+pub fn state_path(cwd: &Path) -> PathBuf {
+    cwd.join(PLANNING_DIR).join(STATE_NAME)
+}
+
+/// Exclusive advisory lock held across a read-modify-write cycle.
+pub struct Lock {
+    _file: File,
+}
+
+pub fn lock(cwd: &Path) -> Result<Lock> {
+    let dir = cwd.join(PLANNING_DIR);
+    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let path = dir.join(LOCK_NAME);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("cannot open lock {}", path.display()))?;
+    file.lock_exclusive()
+        .with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(Lock { _file: file })
+}
+
+pub fn load(cwd: &Path) -> Result<State> {
+    let path = state_path(cwd);
+    if !path.exists() {
+        return Ok(State::default());
+    }
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| {
+        format!(
+            "{} is unreadable/corrupt (remove it and re-run)",
+            path.display()
+        )
+    })
+}
+
+pub fn save_locked(cwd: &Path, state: &mut State) -> Result<()> {
+    state.updated = Some(now_iso());
+    let path = state_path(cwd);
+    let text = serde_json::to_string_pretty(state)? + "\n";
+    crate::util::write_atomic(&path, &text)
+}
+
+/// Close the previous task and open `task`. Returns `Err` when the
+/// completeness gate blocks moving on to an unrelated task.
+pub fn start_task(
+    state: &mut State,
+    task: &str,
+    kind: BatchType,
+    head: &str,
+    gate: bool,
+) -> Result<()> {
+    let prev = state.current.clone();
+    if let Some(prev) = prev {
+        if prev != task {
+            if let Some(entry) = state.tasks.get_mut(&prev) {
+                if entry.end.is_none() {
+                    entry.end = Some(head.to_string());
+                    entry.ended = Some(now_iso());
+                    entry.annotate_delivery();
+                }
+            }
+            if gate {
+                let missing = state
+                    .tasks
+                    .get(&prev)
+                    .map(|e| e.missing_roles())
+                    .unwrap_or_default();
+                let is_repair = task.starts_with(&format!("{prev}."));
+                if !missing.is_empty() && !is_repair {
+                    bail!(
+                        "previous task {prev} INCOMPLETE (missing roles: {}); \
+                         repair it via sub-batch {prev}.1 before starting {task}",
+                        missing.join(", ")
+                    );
+                }
+            }
+        }
+    }
+
+    let entry = state
+        .tasks
+        .entry(task.to_string())
+        .or_insert_with(|| TaskEntry::new(kind));
+    if entry.base.is_none() {
+        entry.base = Some(head.to_string());
+    }
+    // An existing record keeps its recorded type (a repair sub-batch and a
+    // main batch are not interchangeable); warn through the caller instead.
+    state.current = Some(task.to_string());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_roundtrip_preserves_unknown_fields() {
+        let text = r#"{"version":1,"current":"05","tasks":{"05":{"type":"sub","base":"abc","roles":{"reviewer":{"joined":true,"at":"x"}},"future_field":42}}}"#;
+        let st: State = serde_json::from_str(text).unwrap();
+        assert_eq!(st.current.as_deref(), Some("05"));
+        assert_eq!(st.tasks["05"].kind, BatchType::Sub);
+        assert_eq!(st.tasks["05"].extra["future_field"], 42);
+        let out = serde_json::to_string(&st).unwrap();
+        assert!(out.contains("future_field"));
+        assert!(out.contains("\"type\":\"sub\""));
+    }
+
+    #[test]
+    fn completeness_gate() {
+        let mut st = State::default();
+        start_task(&mut st, "01", BatchType::Main, "aaaa", true).unwrap();
+        // Same task again is idempotent.
+        start_task(&mut st, "01", BatchType::Main, "bbbb", true).unwrap();
+        assert_eq!(st.tasks["01"].base.as_deref(), Some("aaaa"));
+        assert!(start_task(&mut st, "02", BatchType::Main, "cccc", true).is_err());
+        // A repair sub-id is allowed past the gate.
+        start_task(&mut st, "01.1", BatchType::Sub, "cccc", true).unwrap();
+    }
+}

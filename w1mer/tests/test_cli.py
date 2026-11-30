@@ -7,6 +7,8 @@ Run from the skill package root:
 """
 
 import json
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "scripts" / "w1mer.py"
+# `W1MER_CLI` lets the same black-box suite drive the Rust binary:
+#   W1MER_CLI=../cli/target/release/w1mer python3 -m unittest discover -s tests -v
+CLI = os.environ.get("W1MER_CLI") or str(ROOT / "scripts" / "w1mer.py")
+if os.environ.get("W1MER_CLI"):
+    CLI_CMD = shlex.split(CLI)
+else:
+    CLI_CMD = [sys.executable, CLI]
 
 
 class CliTest(unittest.TestCase):
@@ -33,7 +41,7 @@ class CliTest(unittest.TestCase):
 
     def run_cli(self, *args, check=True):
         out = subprocess.run(
-            [sys.executable, str(CLI), *args],
+            [*CLI_CMD, *args],
             cwd=self.dir, capture_output=True, text=True,
         )
         if check and out.returncode != 0:

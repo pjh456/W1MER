@@ -1,0 +1,403 @@
+//! End-to-end tests for the Rust CLI. These cover the behaviours that were
+//! added on top of the Python parity surface: dirty-tree guards, project
+//! gates, the `next` scheduler, `show` budget controls, and archive.
+
+use assert_cmd::Command;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+struct Fixture {
+    dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let f = Fixture { dir };
+        f.git(&["init", "-q"]);
+        f.git(&["config", "user.email", "t@example.invalid"]);
+        f.git(&["config", "user.name", "test"]);
+        f.ok(&["init"]);
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-qm", "init: scaffold"]);
+        f
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn cmd(&self) -> Command {
+        let mut c = Command::cargo_bin("w1mer").unwrap();
+        c.current_dir(self.path());
+        c
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.cmd().args(args).output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(
+            out.status.success(),
+            "w1mer {args:?} failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    fn fail(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(!out.status.success(), "w1mer {args:?} unexpectedly passed");
+        String::from_utf8_lossy(&out.stderr).to_string()
+    }
+
+    fn git(&self, args: &[&str]) {
+        let st = std::process::Command::new("git")
+            .args(args)
+            .current_dir(self.path())
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {args:?} failed");
+    }
+
+    fn write(&self, rel: &str, content: &str) {
+        let p = self.path().join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn read(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.path().join(rel)).unwrap()
+    }
+
+    fn exists(&self, rel: &str) -> bool {
+        self.path().join(rel).exists()
+    }
+
+    /// Append extra schema keys (gates, show_exclude, frozen_sections).
+    fn schema_append(&self, extra: &str) {
+        let p = self.path().join(".w1mer/schema.yaml");
+        let mut text = std::fs::read_to_string(&p).unwrap();
+        text.push('\n');
+        text.push_str(extra);
+        std::fs::write(p, text).unwrap();
+    }
+}
+
+fn full_batch(f: &Fixture, task: &str, kind: &str) {
+    f.ok(&["batch-start", task, "--type", kind]);
+    let roles: &[&str] = if kind == "sub" {
+        &["reviewer", "fixer"]
+    } else {
+        &["reviewer", "implementer", "explorer"]
+    };
+    for role in roles {
+        f.ok(&["role-join", task, role]);
+    }
+}
+
+#[test]
+fn init_and_create_entries() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "第一条"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子任务"]);
+    f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
+    f.ok(&["new", "review", "--parent", "01"]);
+    let list = f.ok(&["list"]);
+    assert!(list.contains("*  01"));
+    assert!(list.contains("01.1"));
+    assert!(f.exists(".w1mer/detail/01_方案.md"));
+    assert!(f.exists(".w1mer/review/R_01.md"));
+}
+
+#[test]
+fn batch_lifecycle_and_gate() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "reviewer"]);
+    f.ok(&["role-join", "01", "explorer"]);
+    // Missing implementer: the next unrelated batch is blocked.
+    f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
+    let err = f.fail(&["batch-start", "02"]);
+    assert!(err.contains("INCOMPLETE"), "{err}");
+    // A repair sub-batch is the escape hatch.
+    f.ok(&["batch-start", "01.1", "--type", "sub"]);
+    let status = f.ok(&["status"]);
+    assert!(status.contains("current: 01.1"));
+}
+
+#[test]
+fn fixer_can_deliver_a_main_batch() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "reviewer"]);
+    f.ok(&["role-join", "01", "explorer"]);
+    f.ok(&["role-join", "01", "fixer"]);
+    let out = f.run(&["batch-end", "01"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("delivered by fixer"));
+    let status = f.ok(&["status"]);
+    assert!(status.contains("delivered_by: fixer"));
+}
+
+#[test]
+fn dirty_tree_blocks_boundaries_but_not_ensure() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.write("tracked.txt", "one\n");
+    f.git(&["add", "tracked.txt"]);
+    f.git(&["commit", "-qm", "test: add file"]);
+
+    // batch-start refuses a dirty tree...
+    f.write("tracked.txt", "two\n");
+    let err = f.fail(&["batch-start", "01"]);
+    assert!(err.contains("not clean"), "{err}");
+    // ...but a sub-agent must still be able to join (implementer is editing).
+    f.ok(&["ensure", "01"]);
+    // Explicit recovery is allowed.
+    f.ok(&["batch-start", "01", "--allow-dirty"]);
+
+    f.ok(&["role-join", "01", "reviewer"]);
+    f.ok(&["role-join", "01", "implementer"]);
+    f.ok(&["role-join", "01", "explorer"]);
+    // batch-end refuses while the task's work is uncommitted.
+    let err = f.fail(&["batch-end", "01"]);
+    assert!(err.contains("dirty tree"), "{err}");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: work"]);
+    f.ok(&["batch-end", "01"]);
+}
+
+#[test]
+fn project_gates_are_enforced() {
+    let f = Fixture::new();
+    f.schema_append("gates:\n  batch_end:\n    - \"test -f GATE_OK\"\n");
+    f.write("GATE_OK", "");
+    f.git(&["add", "GATE_OK"]);
+    f.git(&["commit", "-qm", "test: gate marker"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    full_batch(&f, "01", "main");
+
+    // The gate runs before the dirty check: a missing marker fails the close.
+    std::fs::remove_file(f.path().join("GATE_OK")).unwrap();
+    let err = f.fail(&["batch-end", "01"]);
+    assert!(err.contains("gate failed"), "{err}");
+    f.git(&["checkout", "--", "GATE_OK"]);
+    f.ok(&["batch-end", "01"]);
+    // On-demand gate run works too.
+    f.ok(&["gate", "--phase", "batch_end"]);
+}
+
+#[test]
+fn next_computes_the_three_role_table() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "第一"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "第二"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "第三"]);
+    full_batch(&f, "01", "main");
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "main");
+    assert_eq!(json["reviewer"]["task"], "01");
+    assert_eq!(json["implementer"]["task"], "02");
+    assert_eq!(json["explorer"]["task"], "03");
+
+    // An issue review switches the recommendation to a repair sub-batch.
+    f.ok(&["set", "task", "01", "--state", "issue"]);
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "sub");
+    assert_eq!(json["target"], "01");
+    assert_eq!(json["fixer"]["task"], "01");
+}
+
+#[test]
+fn open_batch_is_resumed_not_rescheduled() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "resume");
+    assert_eq!(json["current"], "01");
+}
+
+#[test]
+fn frozen_sections_stay_out_of_the_working_set() {
+    let f = Fixture::new();
+    f.schema_append("frozen_sections: [isolation]\n");
+    let road = f.read(".w1mer/ROADMAP.md");
+    let road = format!(
+        "{}\n## 十六、隔离与大胆优化\n\n| # | Task | Doc | Status | Defer | Effect |\n|---|---|---|---|---|---|\n<!-- w1mer:task:isolation -->\n",
+        road.trim_end()
+    );
+    std::fs::write(f.path().join(".w1mer/ROADMAP.md"), road).unwrap();
+    f.ok(&["new", "task", "--section", "perf", "--title", "可执行"]);
+    f.ok(&[
+        "new",
+        "task",
+        "--section",
+        "isolation",
+        "--title",
+        "冻结研究",
+    ]);
+    let list = f.ok(&["list"]);
+    assert!(list.contains("可执行"));
+    assert!(!list.contains("冻结研究"));
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["implementer"]["task"], "01");
+}
+
+#[test]
+fn show_files_hides_lockfiles_and_lines_slices_a_file() {
+    let f = Fixture::new();
+    f.schema_append("show_exclude: [\"Cargo.lock\"]\n");
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "reviewer"]);
+    f.ok(&["role-join", "01", "implementer"]);
+    f.ok(&["role-join", "01", "explorer"]);
+    f.write("src/a.rs", "line1\nline2\nline3\n");
+    f.write("Cargo.lock", "noise\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: add"]);
+    f.ok(&["batch-end", "01"]);
+
+    let files = f.ok(&["show", "01", "--files"]);
+    assert!(files.contains("src/a.rs"));
+    assert!(!files.contains("Cargo.lock"));
+    let all = f.ok(&["show", "01", "--files", "--all-files"]);
+    assert!(all.contains("Cargo.lock"));
+
+    let sliced = f.ok(&["show", "01", "--file", "src/a.rs", "--lines", "2:3"]);
+    assert_eq!(sliced, "line2\nline3\n");
+
+    let diff = f.ok(&["show", "01"]);
+    assert!(diff.contains("+line1"));
+    assert!(!diff.contains("noise"));
+}
+
+#[test]
+fn archive_keeps_ids_monotonic() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "一"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "二"]);
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    let out = f.ok(&["archive", "--keep-recent", "0"]);
+    assert!(out.contains("archived 1 roadmap row"), "{out}");
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(!road.contains("| 01 |"));
+    assert!(road.contains("| 02 |"));
+    let archive = f.read(".w1mer/ROADMAP_ARCHIVE.md");
+    assert!(archive.contains("| 01 |"));
+    // The next id must not collide with the archived one.
+    f.ok(&["new", "task", "--section", "perf", "--title", "三"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 03 |"), "{road}");
+    // Dry run reports without writing.
+    let out = f.ok(&["archive", "--dry-run"]);
+    assert!(out.starts_with("would archive"));
+}
+
+#[test]
+fn doctor_aggregates_and_verbose_expands() {
+    let f = Fixture::new();
+    f.ok(&[
+        "new",
+        "task",
+        "--section",
+        "perf",
+        "--title",
+        "标签任务",
+        "--doc",
+        "B166",
+    ]);
+    let compact = f.ok(&["doctor"]);
+    assert!(compact.contains("no usable detail card"), "{compact}");
+    assert!(compact.contains("1 label"), "{compact}");
+    assert!(compact.contains("0 error(s)"));
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(verbose.contains("Doc is a label"), "{verbose}");
+}
+
+#[test]
+fn sync_clears_deltas_after_applying() {
+    let f = Fixture::new();
+    f.write(
+        ".w1mer/codebase/oxide_x.md",
+        "# oxide_x\n\n## Contracts\n\nold\n",
+    );
+    // Register the module so `sync` can resolve the tag.
+    let idx = f.read(".w1mer/codebase/INDEX.md");
+    let patched = format!("{}\n| oxide_x | oxide_x.md | - | test |\n", idx.trim_end());
+    std::fs::write(f.path().join(".w1mer/codebase/INDEX.md"), patched).unwrap();
+    f.write(
+        ".w1mer/detail/CHANGES.md",
+        "---\nid: CHANGES\ntitle: changes\nstate: active\n---\n\n# Recent Changes\n\n## Deltas\n\n- [oxide_x] contract moved\n\n## Notes\n\nkeep me\n",
+    );
+    let dry = f.ok(&["sync"]);
+    assert!(dry.contains("-> oxide_x.md"));
+    assert!(dry.contains("contract moved"));
+    f.ok(&["sync", "--apply"]);
+    let changes = f.read(".w1mer/detail/CHANGES.md");
+    assert!(!changes.contains("contract moved"), "{changes}");
+    assert!(changes.contains("- (empty)"));
+    assert!(changes.contains("keep me"));
+    let doc = f.read(".w1mer/codebase/oxide_x.md");
+    assert!(doc.contains("## Compact"));
+    // A second apply is a no-op, not a duplicate merge.
+    let again = f.ok(&["sync", "--apply"]);
+    assert!(again.contains("no deltas"));
+}
+
+#[test]
+fn concurrency_lock_keeps_parallel_writers_from_losing_rows() {
+    let f = Fixture::new();
+    let bin = assert_cmd::cargo::cargo_bin("w1mer");
+    let mut children = Vec::new();
+    for i in 0..12 {
+        let mut c = std::process::Command::new(&bin);
+        c.current_dir(f.path())
+            .args([
+                "new",
+                "task",
+                "--section",
+                "perf",
+                "--title",
+                &format!("并发{i}"),
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        children.push(c.spawn().unwrap());
+    }
+    for mut c in children {
+        assert!(c.wait().unwrap().success());
+    }
+    let road = f.read(".w1mer/ROADMAP.md");
+    let rows = road.matches("| 并发").count();
+    assert_eq!(rows, 12, "lost rows under concurrency:\n{road}");
+}
+
+#[test]
+fn unknown_type_and_bad_ids_fail_cleanly() {
+    let f = Fixture::new();
+    let err = f.fail(&["new", "nope"]);
+    assert!(err.contains("unknown type"), "{err}");
+    let err = f.fail(&["set", "nope", "01", "--state", "x"]);
+    assert!(err.contains("unknown type"), "{err}");
+    let err = f.fail(&["show", "99"]);
+    assert!(err.contains("not in STATE.json"), "{err}");
+}
+
+#[allow(dead_code)]
+fn _assert_path_exists(p: PathBuf) {
+    assert!(p.exists());
+}

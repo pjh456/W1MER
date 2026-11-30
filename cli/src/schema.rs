@@ -1,0 +1,167 @@
+//! `.w1mer/schema.yaml`: the type registry plus optional project gates.
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use crate::util::PLANNING_DIR;
+
+#[derive(Debug, Deserialize, Default)]
+pub struct Schema {
+    /// Accepted for forward compatibility; the CLI still uses `.w1mer`.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub planning_dir: Option<String>,
+    #[serde(default)]
+    pub types: BTreeMap<String, TypeDef>,
+    /// Declaration order from schema.yaml (lookup stays a sorted map).
+    #[serde(skip)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub defaults: BTreeMap<String, BTreeMap<String, serde_yaml_ng::Value>>,
+    #[serde(default)]
+    pub gates: Gates,
+    /// File patterns hidden from `w1mer show` (lockfiles, generated blobs, ...).
+    #[serde(default)]
+    pub show_exclude: Vec<String>,
+    /// Sections that `list`/`next` skip unless `--include-frozen` is passed.
+    #[serde(default)]
+    pub frozen_sections: Vec<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
+    /// Minimum CLI version this archive/skill pair requires.
+    #[serde(default)]
+    pub min_cli: Option<String>,
+    /// Unknown keys are preserved on read (forward compatibility).
+    #[serde(flatten)]
+    #[allow(dead_code)]
+    pub extra: BTreeMap<String, serde_yaml_ng::Value>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct Gates {
+    #[serde(default)]
+    pub batch_start: Vec<String>,
+    #[serde(default)]
+    pub batch_end: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct TypeDef {
+    pub dir: String,
+    pub id: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub index: Vec<String>,
+    #[serde(default)]
+    pub states: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(rename = "static", default)]
+    pub static_items: Vec<String>,
+    /// Scan subdirectories as well (adopting a legacy `explore/` tree).
+    #[serde(default)]
+    pub recursive: bool,
+    /// Unknown keys are preserved on read (forward compatibility).
+    #[serde(flatten)]
+    #[allow(dead_code)]
+    pub extra: BTreeMap<String, serde_yaml_ng::Value>,
+}
+
+impl TypeDef {
+    pub fn file_pattern(&self) -> &str {
+        self.file.as_deref().unwrap_or("{id}.md")
+    }
+
+    pub fn first_state(&self) -> &str {
+        self.states.first().map(String::as_str).unwrap_or("todo")
+    }
+}
+
+impl Schema {
+    pub fn load(cwd: &Path) -> Result<Self> {
+        let path = cwd.join(PLANNING_DIR).join("schema.yaml");
+        if !path.exists() {
+            bail!(
+                "{}/{PLANNING_DIR}/schema.yaml not found (run 'w1mer init' first)",
+                ""
+            );
+        }
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let mut schema: Schema = serde_yaml_ng::from_str(&text)
+            .with_context(|| format!("invalid {}", path.display()))?;
+        // serde flattens the registry into a sorted map; recover document order
+        // so `list`/`build` print types exactly as the schema declares them.
+        if let Ok(serde_yaml_ng::Value::Mapping(m)) =
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&text)
+        {
+            if let Some(serde_yaml_ng::Value::Mapping(types)) =
+                m.get(serde_yaml_ng::Value::String("types".into()))
+            {
+                schema.order = types
+                    .keys()
+                    .filter_map(|k| k.as_str().map(str::to_string))
+                    .collect();
+            }
+        }
+        if schema.types.is_empty() {
+            bail!("{} declares no types", path.display());
+        }
+        Ok(schema)
+    }
+
+    pub fn type_def(&self, name: &str) -> Result<&TypeDef> {
+        self.types
+            .get(name)
+            .with_context(|| format!("unknown type '{name}'. Known: {}", self.type_names()))
+    }
+
+    /// Types in schema declaration order, falling back to sorted order.
+    pub fn ordered_types(&self) -> Vec<(&String, &TypeDef)> {
+        let mut out: Vec<(&String, &TypeDef)> = Vec::new();
+        for name in &self.order {
+            if let Some(t) = self.types.get(name) {
+                out.push((self.types.get_key_value(name).map(|(k, _)| k).unwrap(), t));
+            }
+        }
+        for (k, v) in &self.types {
+            if !out.iter().any(|(n, _)| *n == k) {
+                out.push((k, v));
+            }
+        }
+        out
+    }
+
+    pub fn type_names(&self) -> String {
+        self.types.keys().cloned().collect::<Vec<_>>().join(", ")
+    }
+
+    fn default_flag(&self, cmd: &str, flag: &str) -> Option<&serde_yaml_ng::Value> {
+        self.defaults.get(cmd).and_then(|m| m.get(flag))
+    }
+
+    /// `defaults.set.register_if_missing`, falling back to `fallback`.
+    pub fn default_bool(&self, cmd: &str, flag: &str, fallback: bool) -> bool {
+        match self.default_flag(cmd, flag) {
+            Some(serde_yaml_ng::Value::Bool(b)) => *b,
+            Some(serde_yaml_ng::Value::String(s)) => s == "true",
+            _ => fallback,
+        }
+    }
+
+    pub fn default_str(&self, cmd: &str, flag: &str) -> Option<String> {
+        match self.default_flag(cmd, flag) {
+            Some(serde_yaml_ng::Value::String(s)) => Some(s.clone()),
+            Some(serde_yaml_ng::Value::Number(n)) => Some(n.to_string()),
+            Some(serde_yaml_ng::Value::Bool(b)) => Some(b.to_string()),
+            _ => None,
+        }
+    }
+
+    pub fn zh(&self) -> bool {
+        self.lang.as_deref() == Some("zh")
+    }
+}

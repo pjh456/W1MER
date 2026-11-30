@@ -1,0 +1,487 @@
+//! W1MER CLI — Only one Writer, Many Explorers Read.
+//!
+//! A single self-contained binary: templates and host agent definitions are
+//! embedded, so `init` and `install` never depend on the skill directory.
+
+mod assets;
+mod cmd;
+mod frontmatter;
+mod git;
+mod roadmap;
+mod schema;
+mod state;
+mod util;
+
+use anyhow::{bail, Result};
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+use cmd::archive_cmds::{AdoptArgs, NewArgs};
+use cmd::batch_cmds::{EndArgs, ShowArgs, StartArgs};
+use cmd::install::InstallArgs;
+use cmd::roadmap_cmds::SetTaskArgs;
+use schema::Schema;
+use state::BatchType;
+
+#[derive(Parser)]
+#[command(
+    name = "w1mer",
+    version,
+    about = "W1MER archive & batch CLI (Only one Writer, Many Explorers Read)",
+    disable_help_subcommand = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Scaffold .w1mer/ from templates embedded in this binary
+    Init,
+    /// Install host agent definitions and this CLI
+    Install {
+        #[arg(long, default_value = "opencode")]
+        host: String,
+        #[arg(long)]
+        no_cli: bool,
+        #[arg(long)]
+        link: bool,
+        #[arg(long)]
+        bin_dir: Option<String>,
+        #[arg(long = "list")]
+        list_only: bool,
+    },
+    /// Record the batch boundary commit (gates completeness)
+    #[command(name = "batch-start")]
+    BatchStart {
+        task: String,
+        #[arg(long = "type", default_value = "main")]
+        kind: String,
+        /// Proceed even with a dirty working tree (interrupted-batch recovery)
+        #[arg(long)]
+        allow_dirty: bool,
+        #[arg(long)]
+        skip_gates: bool,
+    },
+    /// Close the current task (end = HEAD)
+    #[command(name = "batch-end")]
+    BatchEnd {
+        task: String,
+        /// Close even with a dirty working tree (not recommended)
+        #[arg(long)]
+        allow_dirty: bool,
+        #[arg(long)]
+        skip_gates: bool,
+    },
+    /// Idempotently make this task current (sub-agent startup)
+    Ensure {
+        task: String,
+        #[arg(long = "type", default_value = "main")]
+        kind: String,
+    },
+    /// Record a role as launched (sub-agent startup)
+    #[command(name = "role-join")]
+    RoleJoin { task: String, role: String },
+    /// Show the current batch state and completeness
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the three-role scheduling table for the next batch
+    Next {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a task's committed diff (base..end) or a file at an endpoint
+    Show {
+        task: String,
+        #[arg(long)]
+        stat: bool,
+        /// List changed files with added/deleted counts instead of a diff
+        #[arg(long)]
+        files: bool,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long, default_value = "end")]
+        at: String,
+        /// Slice a file to `A:B` (1-based, inclusive)
+        #[arg(long)]
+        lines: Option<String>,
+        /// Do not hide paths matched by schema show_exclude
+        #[arg(long)]
+        all_files: bool,
+    },
+    /// List the commits in a finished batch
+    Commits { task: String },
+    /// Create an archive entry
+    New {
+        #[arg(value_name = "TYPE")]
+        kind: String,
+        #[arg(long)]
+        parent: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        doc: Option<String>,
+        #[arg(long)]
+        slug: Option<String>,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long)]
+        section: Option<String>,
+    },
+    /// Adopt a hand-written document into a type's canonical series
+    Adopt {
+        #[arg(value_name = "TYPE")]
+        kind: String,
+        path: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        slug: Option<String>,
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        no_build: bool,
+    },
+    /// Update an entry's state (task also accepts --effect)
+    Set {
+        #[arg(value_name = "TYPE")]
+        kind: String,
+        id: String,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long)]
+        effect: Option<String>,
+        #[arg(long)]
+        section: Option<String>,
+        #[arg(long)]
+        register_if_missing: bool,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        doc: Option<String>,
+    },
+    /// List entries (task default: todo + issue)
+    List {
+        #[arg(long = "type")]
+        kind: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        todo: bool,
+        #[arg(long)]
+        done: bool,
+        #[arg(long)]
+        issue: bool,
+        #[arg(long)]
+        reviewed: bool,
+        /// Include sections named in schema frozen_sections
+        #[arg(long)]
+        include_frozen: bool,
+    },
+    /// Increment a task row's defer counter (it was skipped)
+    Defer { id: String },
+    /// Re-sort ROADMAP sections by (defer desc, id asc); closed rows sink
+    #[command(name = "re-rank")]
+    ReRank,
+    /// Regenerate all INDEX files
+    Build,
+    /// Compact architecture deltas into per-module codebase docs
+    Sync {
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Check archive/install health (read-only)
+    Doctor {
+        #[arg(long)]
+        json: bool,
+        /// List every finding instead of aggregating readiness/drift warnings
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Run the project gates declared in schema.yaml
+    Gate {
+        #[arg(long, default_value = "batch_end")]
+        phase: String,
+    },
+    /// Fail unless this binary is at least <version> (skill/binary drift guard)
+    Require {
+        #[arg(long)]
+        min: String,
+    },
+    /// Move closed task trees out of ROADMAP.md and trim STATE.json
+    Archive {
+        #[arg(long, default_value_t = 20)]
+        keep_recent: usize,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+fn kind_of(raw: &str) -> Result<BatchType> {
+    BatchType::parse(raw).ok_or_else(|| anyhow::anyhow!("--type must be main or sub, got '{raw}'"))
+}
+
+fn parse_lines(raw: &str) -> Result<(usize, usize)> {
+    let (a, b) = raw
+        .split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("--lines expects A:B, got '{raw}'"))?;
+    let a: usize = a.trim().parse()?;
+    let b: usize = b.trim().parse()?;
+    if a == 0 || b < a {
+        bail!("--lines expects 1 <= A <= B, got '{raw}'");
+    }
+    Ok((a, b))
+}
+
+fn real_main() -> Result<i32> {
+    let cli = Cli::parse();
+    let cwd: PathBuf = std::env::current_dir()?;
+
+    // Commands that do not need an initialized archive.
+    match &cli.cmd {
+        Cmd::Init => {
+            cmd::init::run(&cwd)?;
+            return Ok(0);
+        }
+        Cmd::Install {
+            host,
+            no_cli,
+            link,
+            bin_dir,
+            list_only,
+        } => {
+            cmd::install::run(&InstallArgs {
+                host: host.clone(),
+                no_cli: *no_cli,
+                link: *link,
+                bin_dir: bin_dir.clone(),
+                list_only: *list_only,
+            })?;
+            return Ok(0);
+        }
+        _ => {}
+    }
+
+    if let Cmd::Require { min } = &cli.cmd {
+        let current = env!("CARGO_PKG_VERSION");
+        if !util::version_ge(current, min) {
+            bail!(
+                "w1mer {current} is older than the skill requires ({min}); \
+                 install the matching release: https://github.com/OWNER/w1mer/releases"
+            );
+        }
+        println!("w1mer {current} (>= {min})");
+        return Ok(0);
+    }
+
+    let schema = Schema::load(&cwd)?;
+
+    match &cli.cmd {
+        Cmd::Init | Cmd::Install { .. } => unreachable!(),
+        Cmd::BatchStart {
+            task,
+            kind,
+            allow_dirty,
+            skip_gates,
+        } => cmd::batch_cmds::run_batch_start(
+            &cwd,
+            &schema,
+            &StartArgs {
+                task,
+                kind: kind_of(kind)?,
+                allow_dirty: *allow_dirty,
+                skip_gates: *skip_gates,
+            },
+        )?,
+        Cmd::BatchEnd {
+            task,
+            allow_dirty,
+            skip_gates,
+        } => cmd::batch_cmds::run_batch_end(
+            &cwd,
+            &schema,
+            &EndArgs {
+                task,
+                allow_dirty: *allow_dirty,
+                skip_gates: *skip_gates,
+            },
+        )?,
+        Cmd::Ensure { task, kind } => cmd::batch_cmds::run_ensure(
+            &cwd,
+            &StartArgs {
+                task,
+                kind: kind_of(kind)?,
+                allow_dirty: true,
+                skip_gates: true,
+            },
+        )?,
+        Cmd::RoleJoin { task, role } => cmd::batch_cmds::run_role_join(&cwd, task, role)?,
+        Cmd::Status { json } => cmd::batch_cmds::run_status(&cwd, *json)?,
+        Cmd::Next { json } => cmd::batch_cmds::run_next(&cwd, &schema, *json)?,
+        Cmd::Show {
+            task,
+            stat,
+            files,
+            file,
+            at,
+            lines,
+            all_files,
+        } => {
+            if !matches!(at.as_str(), "base" | "end") {
+                bail!("--at must be base or end");
+            }
+            let lines = lines.as_deref().map(parse_lines).transpose()?;
+            cmd::batch_cmds::run_show(
+                &cwd,
+                &schema,
+                &ShowArgs {
+                    task,
+                    stat: *stat,
+                    files: *files,
+                    file: file.as_deref(),
+                    at,
+                    lines,
+                    all_files: *all_files,
+                },
+            )?
+        }
+        Cmd::Commits { task } => cmd::batch_cmds::run_commits(&cwd, task)?,
+        Cmd::New {
+            kind,
+            parent,
+            title,
+            doc,
+            slug,
+            domain,
+            state,
+            section,
+        } => cmd::archive_cmds::run_new(
+            &cwd,
+            &schema,
+            &NewArgs {
+                kind,
+                parent: parent.as_deref(),
+                title: title.as_deref(),
+                doc: doc.as_deref(),
+                slug: slug.as_deref(),
+                domain: domain.as_deref(),
+                state: state.as_deref(),
+                section: section.as_deref(),
+            },
+        )?,
+        Cmd::Adopt {
+            kind,
+            path,
+            title,
+            slug,
+            task,
+            domain,
+            state,
+            dry_run,
+            no_build,
+        } => cmd::archive_cmds::run_adopt(
+            &cwd,
+            &schema,
+            &AdoptArgs {
+                kind,
+                path,
+                title: title.as_deref(),
+                slug: slug.as_deref(),
+                task: task.as_deref(),
+                domain: domain.as_deref(),
+                state: state.as_deref(),
+                dry_run: *dry_run,
+                no_build: *no_build,
+            },
+        )?,
+        Cmd::Set {
+            kind,
+            id,
+            state,
+            effect,
+            section,
+            register_if_missing,
+            title,
+            doc,
+        } => {
+            if kind == "task" {
+                let register = if *register_if_missing {
+                    true
+                } else {
+                    schema.default_bool("set", "register_if_missing", false)
+                };
+                cmd::roadmap_cmds::run_set_task(
+                    &cwd,
+                    &schema,
+                    &SetTaskArgs {
+                        id,
+                        state: state.as_deref(),
+                        effect: effect.as_deref(),
+                        section: section.as_deref(),
+                        register_if_missing: register,
+                        title: title.as_deref(),
+                        doc: doc.as_deref(),
+                    },
+                )?
+            } else {
+                if section.is_some() || effect.is_some() || *register_if_missing {
+                    bail!("--effect/--section/--register-if-missing only apply to task rows");
+                }
+                cmd::archive_cmds::run_set(&cwd, &schema, kind, id, state.as_deref())?
+            }
+        }
+        Cmd::List {
+            kind,
+            all,
+            todo,
+            done,
+            issue,
+            reviewed,
+            include_frozen,
+        } => {
+            let _ = include_frozen; // `list --type task` uses the default filter
+            let shown = cmd::roadmap_cmds::shown_states(*all, *todo, *done, *issue, *reviewed);
+            cmd::archive_cmds::run_list(&cwd, &schema, kind.as_deref(), &shown)?
+        }
+        Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,
+        Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd)?,
+        Cmd::Build => cmd::archive_cmds::run_build(&cwd, &schema)?,
+        Cmd::Sync { apply } => cmd::archive_cmds::run_sync(&cwd, &schema, *apply)?,
+        Cmd::Doctor { json, verbose } => return cmd::doctor::run(&cwd, &schema, *json, *verbose),
+        Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,
+        Cmd::Require { .. } => unreachable!(),
+        Cmd::Archive {
+            keep_recent,
+            dry_run,
+        } => cmd::archive_cmd::run(
+            &cwd,
+            &schema,
+            &cmd::archive_cmd::ArchiveArgs {
+                keep_recent: *keep_recent,
+                dry_run: *dry_run,
+            },
+        )?,
+    }
+    Ok(0)
+}
+
+fn main() {
+    match real_main() {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}

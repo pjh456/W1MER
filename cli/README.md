@@ -1,0 +1,98 @@
+# w1mer CLI (Rust)
+
+Single-binary replacement for `scripts/w1mer.py`. Templates and host agent
+definitions are compiled into the binary, so a downloaded release needs no
+skill directory and no Python.
+
+## Install
+
+Prebuilt binaries are attached to every `v*` tag
+(`x86_64`/`aarch64` Linux, `x86_64`/`aarch64` macOS, `x86_64` Windows):
+
+```sh
+curl -fsSL <release-url>/w1mer-v0.2.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+sudo install -m755 w1mer-v0.2.0-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
+```
+
+Or build from source:
+
+```sh
+cargo install --path cli --locked
+w1mer install --host all          # copy embedded agents + put this binary on PATH
+```
+
+## Commands
+
+```
+init | install | doctor | build | sync | archive
+new | adopt | set | list | defer | re-rank
+batch-start | batch-end | ensure | role-join | status | next
+show | commits | gate | require
+```
+
+Everything the Python CLI did, plus:
+
+| Command | Why |
+|---|---|
+| `next [--json]` | Prints the reviewer / implementer / explorer table, or `resume` if a batch is open. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
+| `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
+| `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
+| `show --files / --lines / show_exclude` | Protects the reviewer's read budget: hides lockfiles/generated blobs by default and slices a file to `A:B`. |
+| `commits` | Lists every commit in `base..end`, including hook-generated ones. |
+| `archive` | Moves closed task trees to `ROADMAP_ARCHIVE.md` and old ledger entries to `STATE_ARCHIVE.json`. Ids stay monotonic (the next-id scan reads the archive). |
+| `require --min X.Y.Z` | Skill/binary drift guard: a stale binary fails loudly instead of silently missing a subcommand. |
+| `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |
+
+### Optional schema keys
+
+```yaml
+min_cli: "0.2.0"            # doctor errors on an older binary
+gates:
+  batch_start: ["bash scripts/check_docs.sh"]
+  batch_end:
+    - "bash scripts/check_docs.sh"
+    - "python3 .w1mer/scripts/check_roadmap.py --quiet"
+show_exclude: ["Cargo.lock", "*.lock", "benchmark_baseline.json"]
+frozen_sections: [isolation, api]   # list/next skip them unless --include-frozen
+lang: zh                    # Chinese doc skeletons for `new`
+```
+
+Per-type `recursive: true` scans subdirectories (e.g. a legacy
+`detail/explore/` tree). Project doc skeletons override the built-ins via
+`.w1mer/templates/<type>.md`.
+
+## Migration from the Python CLI
+
+The on-disk formats are unchanged, so the two binaries can share an archive.
+Byte-level parity is enforced by running the original Python test suite
+against the Rust binary:
+
+```sh
+cd w1mer && W1MER_CLI=../cli/target/release/w1mer python3 -m unittest discover -s tests -v
+```
+
+Verified against a real 985-row roadmap / 358-entry ledger: `list`, `status`,
+`re-rank` (byte-identical `ROADMAP.md`), `build` (byte-identical `INDEX.md`),
+`new`, `set`, `defer` all produce identical output. Intentional differences:
+
+- `sync --apply` actually clears the delta list (the Python regex missed the
+  template's blockquote lines and re-merged deltas forever).
+- `batch-start`/`batch-end` refuse dirty trees (Python silently recorded a
+  stale `end` commit).
+- `doctor` reports more (readiness backlog, zombie ledger entries,
+  `CHANGES.md` drift) and aggregates by default.
+- Row writes are atomic and serialized with a cross-platform file lock, so the
+  three parallel agents cannot lose each other's rows.
+
+The Python script is kept as a reference implementation and fallback.
+
+## Development
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+`src/roadmap.rs` and `src/frontmatter.rs` are deliberate line-for-line ports of
+the Python behaviour; change them only with a parity test update.
