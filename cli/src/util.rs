@@ -52,7 +52,18 @@ pub fn slugify(title: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::Regex::new(r"[^\w]+").unwrap());
     let s = re.replace_all(title, "_");
-    let s = s.trim_matches('_').to_lowercase();
+    let mut s = s.trim_matches('_').to_lowercase();
+    // Keep `<id>_<slug>.md` under the usual 255-byte name limit. Long CJK
+    // titles hit ENAMETOOLONG during batch adopt otherwise.
+    const MAX_SLUG_BYTES: usize = 180;
+    if s.len() > MAX_SLUG_BYTES {
+        let mut end = MAX_SLUG_BYTES;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+        s = s.trim_end_matches('_').to_string();
+    }
     if s.is_empty() {
         "untitled".to_string()
     } else {
@@ -147,6 +158,14 @@ mod tests {
     fn slug_keeps_cjk() {
         assert_eq!(slugify("测试A 方案"), "测试a_方案");
         assert_eq!(slugify("!!!"), "untitled");
+    }
+
+    #[test]
+    fn slug_is_bounded() {
+        let long = "很长的标题".repeat(100);
+        let s = slugify(&long);
+        assert!(s.len() <= 180, "slug is {} bytes", s.len());
+        assert!(s.is_char_boundary(s.len()));
     }
 
     #[test]

@@ -323,6 +323,127 @@ fn archive_keeps_ids_monotonic() {
 }
 
 #[test]
+fn set_task_closes_finished_ancestors() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子一"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子二"]);
+
+    f.ok(&["set", "task", "01.1", "--state", "done"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
+
+    let out = f.ok(&["set", "task", "01.2", "--state", "done"]);
+    assert!(out.contains("auto-closed 01 -> done"), "{out}");
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 父 | — | done |"), "{road}");
+    assert!(road.contains("自动收尾"), "{road}");
+}
+
+#[test]
+fn auto_close_walks_nested_epics_and_uses_reviewed() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "顶层"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "中层"]);
+    f.ok(&["new", "task", "--parent", "01.1", "--title", "叶子"]);
+    let out = f.ok(&["set", "task", "01.1.1", "--state", "reviewed"]);
+    assert!(out.contains("auto-closed 01.1 -> reviewed"), "{out}");
+    assert!(out.contains("auto-closed 01 -> reviewed"), "{out}");
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 顶层 | — | reviewed |"), "{road}");
+    assert!(road.contains("| 01.1 | 中层 | — | reviewed |"), "{road}");
+}
+
+#[test]
+fn reopening_a_child_reopens_closed_ancestors() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子"]);
+    f.ok(&["set", "task", "01.1", "--state", "done"]);
+    let out = f.ok(&["set", "task", "01.1", "--state", "issue"]);
+    assert!(out.contains("reopened 01 -> todo"), "{out}");
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
+    assert!(road.contains("随动恢复"), "{road}");
+}
+
+#[test]
+fn no_auto_close_keeps_the_parent_open() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子"]);
+    f.ok(&["set", "task", "01.1", "--state", "done", "--no-auto-close"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
+}
+
+#[test]
+fn adopt_all_keeps_free_canonical_ids_and_skips_referenced() {
+    let f = Fixture::new();
+    // ROADMAP Doc cell points at legacy/c.md
+    f.ok(&[
+        "new",
+        "task",
+        "--section",
+        "perf",
+        "--title",
+        "任务",
+        "--doc",
+        "legacy/c.md",
+    ]);
+    f.write(".w1mer/detail/legacy/a.md", "---\ntitle: 甲\n---\n# 甲\n");
+    f.write(
+        ".w1mer/detail/legacy/b.md",
+        "---\nid: 07\ntitle: 乙\nstate: active\n---\n# 乙\n",
+    );
+    f.write(".w1mer/detail/legacy/c.md", "---\ntitle: 丙\n---\n# 丙\n");
+
+    let dry = f.ok(&[
+        "adopt",
+        "detail",
+        ".w1mer/detail/legacy",
+        "--all",
+        "--dry-run",
+    ]);
+    assert!(dry.contains("adopt detail/legacy/a.md"), "{dry}");
+    assert!(
+        dry.contains("skip (referenced) detail/legacy/c.md"),
+        "{dry}"
+    );
+    assert!(
+        f.exists(".w1mer/detail/legacy/a.md"),
+        "dry run moved a file"
+    );
+    assert!(!f.exists(".w1mer/detail/01_甲.md"));
+
+    let out = f.ok(&["adopt", "detail", ".w1mer/detail/legacy", "--all"]);
+    assert!(
+        out.contains("2 adopted (1 kept id, 0 state reset)"),
+        "{out}"
+    );
+    assert!(out.contains("1 referenced"), "{out}");
+    assert!(f.exists(".w1mer/detail/01_甲.md"));
+    assert!(f.exists(".w1mer/detail/07_乙.md"));
+    assert!(
+        f.exists(".w1mer/detail/legacy/c.md"),
+        "referenced file was moved"
+    );
+    // Second run is a no-op: both are indexed now.
+    let again = f.ok(&["adopt", "detail", ".w1mer/detail/legacy", "--all"]);
+    assert!(again.contains("0 adopted"), "{again}");
+
+    // Forcing referenced files adopts them and the Doc link then breaks.
+    let forced = f.ok(&[
+        "adopt",
+        "detail",
+        ".w1mer/detail/legacy",
+        "--all",
+        "--include-referenced",
+    ]);
+    assert!(forced.contains("1 adopted"), "{forced}");
+}
+
+#[test]
 fn doctor_aggregates_and_verbose_expands() {
     let f = Fixture::new();
     f.ok(&[

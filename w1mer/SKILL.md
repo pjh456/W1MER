@@ -118,9 +118,9 @@ by hand-editing indexes:
 ```sh
 w1mer init                    # scaffold the planning directory
 w1mer new <type> [--parent <id>] [--title "..."]   # create an entry
-w1mer adopt <type> <path> [--task <id>] [--dry-run] # adopt a hand-written doc
+w1mer adopt <type> <path> [--all] [--dry-run]     # adopt one doc, or a whole directory
 w1mer doctor [--verbose]      # read-only archive/install health check
-w1mer set <type> <id> --state <state>              # update state
+w1mer set <type> <id> --state <state> [--no-auto-parent]  # update state
 w1mer batch-start <task> [--allow-dirty] [--skip-gates]
 w1mer batch-end <task> [--allow-dirty] [--skip-gates]
 w1mer show <task> [--files] [--file <p> --lines A:B]   # committed diff / file slice

@@ -133,10 +133,11 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
         for sd in subdirs {
             let n = walk_count(&sd);
             if n > 0 && !tdef.recursive {
+                let rel = sd.strip_prefix(cwd).unwrap_or(&sd).display().to_string();
                 report.warn(format!(
-                    "{name}: {}/ holds {n} unindexed file(s); set `recursive: true` on the type \
-                     or adopt individually with 'w1mer adopt {name} <path>'",
-                    sd.file_name().and_then(|s| s.to_str()).unwrap_or("?"),
+                    "{name}: {rel} holds {n} unindexed file(s); run \
+                     'w1mer adopt {name} {rel} --all --dry-run' (referenced files need \
+                     --include-referenced, or add ids and set `recursive: true`)"
                 ));
             }
         }

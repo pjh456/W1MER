@@ -40,6 +40,8 @@ Everything the Python CLI did, plus:
 | `show --files / --lines / show_exclude` | Protects the reviewer's read budget: hides lockfiles/generated blobs by default and slices a file to `A:B`. |
 | `commits` | Lists every commit in `base..end`, including hook-generated ones. |
 | `delta -m <module> "..."` | Appends one architecture-impact delta to `CHANGES.md` with the correct bullet format, placement and de-duplication. |
+| `set task` ancestor sync | Closing the last open child closes its ancestors (`reviewed` if the whole subtree is reviewed, else `done`); reopening a child reopens closed ancestors. Effect cells get a one-line note. `--no-auto-parent` disables it. |
+| `adopt --all <dir>` | Adopts every unindexed `*.md` under a directory; keeps free canonical ids, skips files referenced by ROADMAP `Doc` cells unless `--include-referenced`. |
 | `archive` | Moves closed task trees to `ROADMAP_ARCHIVE.md` and old ledger entries to `STATE_ARCHIVE.json`. Ids stay monotonic (the next-id scan reads the archive). |
 | `require --min X.Y.Z` | Skill/binary drift guard: a stale binary fails loudly instead of silently missing a subcommand. |
 | `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |

@@ -19,14 +19,16 @@ w1mer new <type> [--parent <id>] [--title "..."] [--doc "..." (task)]
                                   [--state <s>]   # default: type's first state
 w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
                                   [--domain <d>] [--state <s>]
+                                  [--all] [--include-referenced]
                                   [--dry-run] [--no-build]
-                                  # adopt a hand-written doc into the series
+                                  # adopt one doc, or every unindexed doc in a dir
 w1mer doctor [--verbose] [--json] # read-only archive/install health check
 w1mer set <type> <id> --state <state> [--effect "..." (task rows)]
                                    [--section <s> (task: move the row across
                                     sections — re-prioritization)]
                                    [--register-if-missing (task)
                                     --title "..." --doc "..." --section <s>]
+                                   [--no-auto-parent (task)]
 w1mer batch-start <task> [--type main|sub] [--allow-dirty] [--skip-gates]
 w1mer batch-end <task> [--allow-dirty] [--skip-gates]
 w1mer ensure <task> [--type main|sub]        # idempotent batch-start (subagent startup)
@@ -54,8 +56,15 @@ Projects can extend `schema.yaml` with `gates:`, `show_exclude:`,
 project's own doc style.
 
 `task` rows live in `ROADMAP.md`; `set task 01 --state done --effect "+22%"`
-updates a row directly; `set task 01 --section bug` moves a row across
-sections (re-prioritization). With `--register-if-missing`, a missing row is
+updates a row directly; `set task 01 --doc detail/x.md` fills the Doc cell;
+`set task 01 --section bug` moves a row across sections
+(re-prioritization). Closing the last open child auto-closes its ancestors:
+a parent becomes `reviewed` when every descendant is `reviewed`, otherwise
+`done`, and the Effect cell records `子任务全部关闭，自动收尾`. The reverse
+also holds: setting a child back to `todo`/`issue` reopens every closed
+ancestor (`子项重新打开，父项随动恢复`), so the ledger never has a closed
+parent with open descendants. Use `--no-auto-parent` (`--no-auto-close` also
+works) when a parent must stay closed deliberately. With `--register-if-missing`, a missing row is
 registered first (state `todo`, then the given `--state`/`--effect` applied),
 so a reviewer can append a follow-up sub-id in one call. Other types are
 per-entry files.
@@ -87,6 +96,12 @@ Rules:
   (`review`). For sequence types (`detail`, `perf`, `bug`) it is stored as the
   `task:` link and the id still comes from `{seq:N}`.
 - `--dry-run` prints the target id/name and changes nothing.
+- `--all` walks a directory recursively and adopts every unindexed `*.md`.
+  A legacy id that is already canonical for the type and still free is kept
+  (so numbering survives); everything else gets the next sequence id. Files
+  referenced by a ROADMAP `Doc` cell are skipped by default, because moving
+  them would break the reference — `--include-referenced` forces it. Always
+  dry-run first on a large tree.
 - `w1mer doctor` lists unindexed files, subdirectories with hand-written docs,
   duplicate ids and unresolved id templates, so you can adopt deliberately
   instead of mass-moving a legacy directory.

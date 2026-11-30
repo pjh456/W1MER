@@ -306,6 +306,7 @@ pub fn set_row(
     state: Option<&str>,
     effect: Option<&str>,
     section: Option<&str>,
+    doc: Option<&str>,
 ) -> Result<String> {
     let mut text = text.to_string();
     let (mut start, mut end) =
@@ -334,6 +335,9 @@ pub fn set_row(
     }
     if let Some(e) = effect {
         cells[4] = e.to_string();
+    }
+    if let Some(d) = doc {
+        cells[1] = d.to_string();
     }
     let new_row = fmt_row(id, &cells);
     let trailing = if text[start..end].ends_with('\n') {
@@ -468,14 +472,14 @@ mod tests {
     #[test]
     fn set_effect_keeps_columns() {
         let t = insert_row(DOC, "01", "first", "—", "perf").unwrap();
-        let t = set_row(&t, "01", Some("done"), Some("+5%"), None).unwrap();
+        let t = set_row(&t, "01", Some("done"), Some("+5%"), None, None).unwrap();
         assert!(t.contains("| 01 | first | — | done | 0 | +5% |"));
     }
 
     #[test]
     fn move_between_sections() {
         let t = insert_row(DOC, "01", "first", "—", "perf").unwrap();
-        let t = set_row(&t, "01", None, None, Some("bug")).unwrap();
+        let t = set_row(&t, "01", None, None, Some("bug"), None).unwrap();
         assert_eq!(row_section(&t, "01").as_deref(), Some("bug"));
     }
 

@@ -152,6 +152,12 @@ enum Cmd {
         dry_run: bool,
         #[arg(long)]
         no_build: bool,
+        /// Adopt every unindexed `*.md` under the given directory
+        #[arg(long)]
+        all: bool,
+        /// Also adopt files that ROADMAP Doc cells point at
+        #[arg(long)]
+        include_referenced: bool,
     },
     /// Update an entry's state (task also accepts --effect)
     Set {
@@ -170,6 +176,9 @@ enum Cmd {
         title: Option<String>,
         #[arg(long)]
         doc: Option<String>,
+        /// Do not auto-close/reopen ancestors when the subtree changes
+        #[arg(long = "no-auto-parent", visible_alias = "no-auto-close")]
+        no_auto_parent: bool,
     },
     /// List entries (task default: todo + issue)
     List {
@@ -398,6 +407,8 @@ fn real_main() -> Result<i32> {
             state,
             dry_run,
             no_build,
+            all,
+            include_referenced,
         } => cmd::archive_cmds::run_adopt(
             &cwd,
             &schema,
@@ -411,6 +422,8 @@ fn real_main() -> Result<i32> {
                 state: state.as_deref(),
                 dry_run: *dry_run,
                 no_build: *no_build,
+                all: *all,
+                include_referenced: *include_referenced,
             },
         )?,
         Cmd::Set {
@@ -422,6 +435,7 @@ fn real_main() -> Result<i32> {
             register_if_missing,
             title,
             doc,
+            no_auto_parent,
         } => {
             if kind == "task" {
                 let register = if *register_if_missing {
@@ -440,6 +454,7 @@ fn real_main() -> Result<i32> {
                         register_if_missing: register,
                         title: title.as_deref(),
                         doc: doc.as_deref(),
+                        auto_close: !*no_auto_parent,
                     },
                 )?
             } else {

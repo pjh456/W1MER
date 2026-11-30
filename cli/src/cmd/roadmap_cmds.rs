@@ -18,11 +18,92 @@ pub struct SetTaskArgs<'a> {
     pub register_if_missing: bool,
     pub title: Option<&'a str>,
     pub doc: Option<&'a str>,
+    /// Close ancestors whose descendants are now all finished.
+    pub auto_close: bool,
+}
+
+/// Close every ancestor whose whole subtree has just become finished.
+///
+/// Rule (same as the roadmap-surgery plan): a parent closes as `reviewed` when
+/// every descendant is `reviewed`, otherwise as `done`. The walk continues
+/// upward so nested epics collapse in one call. Ancestors with any open
+/// descendant stop the walk. Returns the new text plus what was closed.
+pub fn auto_close_ancestors(text: &str, id: &str) -> Result<(String, Vec<(String, String)>)> {
+    let mut text = text.to_string();
+    let mut closed = Vec::new();
+    let mut current = id.to_string();
+    while let Some((parent, _)) = current.rsplit_once('.') {
+        let parent = parent.to_string();
+        let rows = crate::roadmap::all_rows(&text);
+        let Some(parent_row) = rows.iter().find(|r| r.id == parent) else {
+            break;
+        };
+        if !parent_row.is_open() {
+            current = parent;
+            continue;
+        }
+        let prefix = format!("{parent}.");
+        let descendants: Vec<&crate::roadmap::TaskRow> =
+            rows.iter().filter(|r| r.id.starts_with(&prefix)).collect();
+        if descendants.is_empty() || descendants.iter().any(|r| r.is_open()) {
+            break;
+        }
+        let all_reviewed = descendants.iter().all(|r| r.status() == "reviewed");
+        let state = if all_reviewed { "reviewed" } else { "done" };
+        let effect = parent_row.cells[4].clone();
+        let note = "子任务全部关闭，自动收尾";
+        let effect = if effect.is_empty() {
+            note.to_string()
+        } else if effect.contains("自动收尾") {
+            effect
+        } else {
+            format!("{effect}；{note}")
+        };
+        text = crate::roadmap::set_row(&text, &parent, Some(state), Some(&effect), None, None)?;
+        closed.push((parent.clone(), state.to_string()));
+        current = parent;
+    }
+    Ok((text, closed))
+}
+
+/// Reopen every closed ancestor when a descendant becomes active again.
+///
+/// Keeps the invariant "a closed parent has no open descendants" true from
+/// both directions; otherwise a reviewer moving a child to `issue` silently
+/// leaves the ledger inconsistent (and `doctor` complains later).
+pub fn auto_reopen_ancestors(text: &str, id: &str) -> Result<(String, Vec<String>)> {
+    let mut text = text.to_string();
+    let mut reopened = Vec::new();
+    let mut current = id.to_string();
+    while let Some((parent, _)) = current.rsplit_once('.') {
+        let parent = parent.to_string();
+        let rows = crate::roadmap::all_rows(&text);
+        let Some(row) = rows.iter().find(|r| r.id == parent) else {
+            break;
+        };
+        if row.is_open() {
+            break;
+        }
+        let effect = row.cells[4].clone();
+        let note = "子项重新打开，父项随动恢复";
+        let effect = if effect.is_empty() {
+            note.to_string()
+        } else if effect.contains("随动恢复") {
+            effect
+        } else {
+            format!("{effect}；{note}")
+        };
+        text = crate::roadmap::set_row(&text, &parent, Some("todo"), Some(&effect), None, None)?;
+        reopened.push(parent.clone());
+        current = parent;
+    }
+    Ok((text, reopened))
 }
 
 pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Result<()> {
     if args.state.is_none()
         && args.effect.is_none()
+        && args.doc.is_none()
         && !args.register_if_missing
         && args.section.is_none()
     {
@@ -68,8 +149,39 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
         println!("registered task {} in ROADMAP.md  [{section}]", args.id);
     }
 
-    text = crate::roadmap::set_row(&text, args.id, args.state, args.effect, args.section)?;
+    text = crate::roadmap::set_row(
+        &text,
+        args.id,
+        args.state,
+        args.effect,
+        args.section,
+        args.doc,
+    )?;
+
+    let mut auto_closed = Vec::new();
+    let now_closed = crate::roadmap::all_rows(&text)
+        .into_iter()
+        .find(|r| r.id == args.id)
+        .map(|r| matches!(r.status(), "done" | "reviewed"))
+        .unwrap_or(false);
+    if args.auto_close {
+        if now_closed {
+            let (next, closed) = auto_close_ancestors(&text, args.id)?;
+            text = next;
+            auto_closed = closed;
+        } else {
+            let (next, reopened) = auto_reopen_ancestors(&text, args.id)?;
+            text = next;
+            for id in &reopened {
+                println!("reopened {id} -> todo (a descendant is active again)");
+            }
+        }
+    }
+
     write_atomic(&road, &text)?;
+    for (id, state) in &auto_closed {
+        println!("auto-closed {id} -> {state} (all descendants closed)");
+    }
 
     let cells = crate::roadmap::all_rows(&text)
         .into_iter()
