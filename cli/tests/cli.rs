@@ -113,6 +113,8 @@ fn init_and_create_entries() {
     assert!(list.contains("01.1"));
     assert!(f.exists(".w1mer/detail/01_方案.md"));
     assert!(f.exists(".w1mer/review/R_01.md"));
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("detail/01_方案.md"), "{road}");
 }
 
 #[test]
@@ -335,6 +337,31 @@ fn show_files_hides_lockfiles_and_lines_slices_a_file() {
     let diff = f.ok(&["show", "01"]);
     assert!(diff.contains("+line1"));
     assert!(!diff.contains("noise"));
+}
+
+#[test]
+fn show_and_commits_fall_back_to_the_archived_ledger() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    full_batch(&f, "01", "main");
+    f.write("src/archived.rs", "archived\n");
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: archived work"]);
+    f.ok(&["batch-end", "01"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "chore: close 01"]);
+    // `archive` keeps the current entry; move the pointer to a new task first.
+    f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
+    f.ok(&["batch-start", "02"]);
+    f.ok(&["archive", "--keep-recent", "0"]);
+
+    let state = f.read(".w1mer/STATE.json");
+    assert!(!state.contains("\"01\""), "task was not archived: {state}");
+    let files = f.ok(&["show", "01", "--files"]);
+    assert!(files.contains("src/archived.rs"), "{files}");
+    let commits = f.ok(&["commits", "01"]);
+    assert!(commits.contains("archived work"), "{commits}");
 }
 
 #[test]

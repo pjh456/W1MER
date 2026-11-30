@@ -23,11 +23,8 @@ pub struct ShowArgs<'a> {
 }
 
 pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> {
-    let st = state::load(cwd)?;
-    let entry = st
-        .tasks
-        .get(args.task)
-        .ok_or_else(|| anyhow!("task {} not in STATE.json", args.task))?;
+    let entry = state::find_entry(cwd, args.task)?
+        .ok_or_else(|| anyhow!("task {} not in STATE.json or STATE_ARCHIVE.json", args.task))?;
     let base = entry.base.clone().ok_or_else(|| {
         anyhow!(
             "task {} has no base (run batch-start/ensure first)",
@@ -113,11 +110,8 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
 }
 
 pub fn run_commits(cwd: &Path, task: &str) -> Result<()> {
-    let st = state::load(cwd)?;
-    let entry = st
-        .tasks
-        .get(task)
-        .ok_or_else(|| anyhow!("task {task} not in STATE.json"))?;
+    let entry = state::find_entry(cwd, task)?
+        .ok_or_else(|| anyhow!("task {task} not in STATE.json or STATE_ARCHIVE.json"))?;
     let base = entry
         .base
         .as_deref()

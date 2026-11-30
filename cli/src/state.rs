@@ -227,6 +227,28 @@ pub fn load(cwd: &Path) -> Result<State> {
     })
 }
 
+/// Find a task entry in the live ledger, falling back to the archive.
+///
+/// `archive` moves closed entries to `STATE_ARCHIVE.json`; `show`/`commits`
+/// must keep working on those historical tasks.
+pub fn find_entry(cwd: &Path, task: &str) -> Result<Option<TaskEntry>> {
+    let st = load(cwd)?;
+    if let Some(entry) = st.tasks.get(task) {
+        return Ok(Some(entry.clone()));
+    }
+    let path = cwd.join(PLANNING_DIR).join("STATE_ARCHIVE.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(None);
+    };
+    let Some(entry) = value.get("tasks").and_then(|tasks| tasks.get(task)) else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value(entry.clone()).ok())
+}
+
 pub fn save_locked(cwd: &Path, state: &mut State) -> Result<()> {
     state.updated = Some(now_iso());
     let path = state_path(cwd);

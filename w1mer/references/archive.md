@@ -37,7 +37,8 @@ w1mer ensure <task> [--type main|sub]        # idempotent batch-start (subagent 
 w1mer role-join <task> <role>                # record role liveness
 w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
                                                  [--lines A:B]
-w1mer commits <task>                         # commits in base..end
+                                   # falls back to STATE_ARCHIVE.json for old tasks
+w1mer commits <task>                         # commits in base..end (archive-aware)
 w1mer next [--json]                          # scheduling table for the next batch
 w1mer status [--json]                        # current batch state + completeness
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
@@ -60,7 +61,9 @@ project's own doc style.
 `task` rows live in `ROADMAP.md`; `set task 01 --state done --effect "+22%"`
 updates a row directly; `set task 01 --doc detail/x.md` fills the Doc cell;
 `set task 01 --section bug` moves a row across sections
-(re-prioritization). Closing the last open child auto-closes its ancestors:
+(re-prioritization). `w1mer new detail --parent <task>` fills an empty Doc
+cell automatically with the new card path, so the readiness check does not
+need a second `set task` call. Closing the last open child auto-closes its ancestors:
 a parent becomes `reviewed` when every descendant is `reviewed`, otherwise
 `done`, and the Effect cell records `子任务全部关闭，自动收尾`. The reverse
 also holds: setting a child back to `todo`/`issue` reopens every closed

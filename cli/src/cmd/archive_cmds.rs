@@ -262,8 +262,44 @@ pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     }
     let body = body_for(cwd, args.kind, schema.zh(), &nid, &state, &title)?;
     frontmatter::write(&path, &meta, &body)?;
+    if args.kind == "detail" {
+        if let Some(parent) = args.parent {
+            link_parent_doc(cwd, parent, &path)?;
+        }
+    }
     let rel = path.strip_prefix(cwd).unwrap_or(&path);
     println!("created {}  (id={nid})", rel.display());
+    Ok(())
+}
+
+/// Point a task's empty `Doc` cell at the detail card just created for it.
+///
+/// The explorer runs `new detail --parent <task>` but often forgets the second
+/// `set task --doc` call, leaving a readiness-backlog warning in `doctor`.
+fn link_parent_doc(cwd: &Path, task: &str, path: &Path) -> Result<()> {
+    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
+    if !road.exists() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&road)?;
+    let Some(row) = crate::roadmap::all_rows(&text)
+        .into_iter()
+        .find(|r| r.id == task)
+    else {
+        return Ok(());
+    };
+    let current = row.doc().trim();
+    if !current.is_empty() && current != "—" && current != "-" {
+        return Ok(());
+    }
+    let rel = path
+        .strip_prefix(cwd.join(PLANNING_DIR))
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let text = crate::roadmap::set_row(&text, task, None, None, None, Some(&rel))?;
+    write_atomic(&road, &text)?;
+    println!("linked task {task} Doc -> {rel}");
     Ok(())
 }
 
