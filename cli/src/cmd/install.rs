@@ -24,7 +24,7 @@ fn all_hosts() -> [&'static str; 3] {
 pub fn pick_bin_dir() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::util::home_dir();
     if let Some(home) = home {
         for cand in [home.join(".local/bin"), home.join(".opencode/bin")] {
             if dirs.contains(&cand) && cand.is_dir() && is_writable(&cand) {

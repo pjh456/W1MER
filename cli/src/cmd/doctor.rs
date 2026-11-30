@@ -467,7 +467,7 @@ fn walk_count(dir: &Path) -> usize {
 }
 
 pub fn host_dir(host: &str) -> Option<std::path::PathBuf> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
+    let home = crate::util::home_dir()?;
     Some(match host {
         "opencode" => home.join(".config/opencode/agents"),
         "claude-code" => home.join(".claude/agents"),

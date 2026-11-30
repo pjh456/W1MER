@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const PLANNING_DIR: &str = ".w1mer";
 
@@ -29,6 +29,22 @@ pub fn now_iso() -> String {
 
 pub fn today_iso() -> String {
     now_iso()[..10].to_string()
+}
+
+/// User home directory. Native Windows shells usually expose `USERPROFILE`
+/// (or `HOMEDRIVE` + `HOMEPATH`) rather than `HOME`.
+pub fn home_dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home));
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home));
+    }
+    let drive = std::env::var_os("HOMEDRIVE")?;
+    let tail = std::env::var_os("HOMEPATH")?;
+    let mut path = PathBuf::from(drive);
+    path.push(tail);
+    Some(path)
 }
 
 /// Howard Hinnant's civil-from-days (days since 1970-01-01).
