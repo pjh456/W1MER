@@ -150,18 +150,19 @@ sync).
 Codebase docs split into two layers for provider context-cache friendliness:
 
 - **Orientation fast path** (`.w1mer/codebase/ARCH_MAP.md` or `ORIENT.md`,
-  optional, ≤120 lines): module table, dependency edges, entry chains,
-  "where to change what". Script-generated so it is cheap to refresh. Agents
-  read this first.
+  optional, a short orientation map): module table, dependency edges, entry
+  chains, "where to change what". Script-generated so it is cheap to refresh.
+  Agents read this first.
 - **Stable layer** (`.w1mer/codebase/`): overview docs `STACK → STRUCTURE →
   CONVENTIONS` (fixed order — a stable prompt prefix when they are needed)
   + one doc per module (`<module>.md`), read on demand, one section at a time.
 - **Dynamic layer** (recent changes, field details): isolated, never inserted
   into the stable prefix; read on demand via the CLI.
 
-Context budget for every role: ≤1200 lines per task, ≤200 lines per file,
-~40 lines around a located symbol; report the actual read set as a `Read:`
-line.
+Context discipline for every role: locate definitions and callers first (`rg` /
+`git grep` / ctags / the project index), then read the relevant surrounding
+context on demand. Never bulk-read module docs, test corpora, generated files,
+lockfiles or benchmark blobs.
 
 Writes are throttled: the Reviewer records a short architecture-impact note
 in its review doc; a periodic **compact** merges deltas into the target

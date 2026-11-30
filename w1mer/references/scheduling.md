@@ -140,16 +140,16 @@ repair), keep using a Fixer.
 ## Context discipline
 
 - Every role reads `.w1mer/codebase/INDEX.md` first; an optional
-  `codebase/ARCH_MAP.md` / `ORIENT.md` (≤120 lines) comes before the long
-  overview docs. `STACK → STRUCTURE → CONVENTIONS` are on-demand, not a
-  mandatory prefix: read them only when the task touches toolchain, build,
+  `codebase/ARCH_MAP.md` / `ORIENT.md` (a short orientation map) comes before
+  the long overview docs. `STACK → STRUCTURE → CONVENTIONS` are on-demand, not
+  a mandatory prefix: read them only when the task touches toolchain, build,
   CI or dependency direction.
-- Read budget: ≤1200 lines per task, ≤200 lines per file, ~40 lines around a
-  located symbol. Never bulk-read module docs, test corpora, generated files,
-  lockfiles or benchmark blobs.
+- Context discipline: locate definitions and callers first, read the relevant
+  surrounding context on demand, and never bulk-read module docs, test corpora,
+  generated files, lockfiles or benchmark blobs. Read in proportion to the task.
 - The orchestrator receives **compressed conclusions only** from sub-agents:
   changed-file list (one line each), verification result, commit hash +
-  message, leftover risks, and a `Read:` line with the actual read set.
+  message, and leftover risks.
 - Sub-agents write full content directly to archive documents; the
   orchestrator gets a "written to <doc>" confirmation.
 
@@ -163,5 +163,4 @@ Verification:    <tests passed / bench before→after>
 Commit:          <hash> <message>
 Risks left:      <none | ...>
 Pre-existing:    <bugs found not caused by this task, orchestrator-only>
-Read:            <path>:<line-range>, ...
 ```

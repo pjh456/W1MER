@@ -19,7 +19,7 @@ Skip for trivial codebases (<5 files) — write the docs by hand instead.
 ```
 codebase/
   INDEX.md       module registry (module | doc | last_sync | note)
-  ARCH_MAP.md    optional ≤120-line orientation map (script-generated)
+  ARCH_MAP.md    optional short orientation map (script-generated)
   STACK.md       project-wide: toolchain, build, test (from manifests)
   STRUCTURE.md   project-wide: layout, module list, cross-module data flow
   CONVENTIONS.md project-wide: naming, error/logging patterns
@@ -38,7 +38,8 @@ on-demand (toolchain/build/dependency tasks), not a mandatory prefix.
    `CONVENTIONS.md`, the module list + scaffold of `STRUCTURE.md`, and the
    module table in `INDEX.md`. Optionally generate `ARCH_MAP.md` with a
    project script (dependency edges, entry chains, "where to change what").
-   Keep it ≤120 lines and regenerate it at batch boundaries (`w1mer doctor`
+   Keep it short — an orientation map, not a second overview doc — and
+   regenerate it at batch boundaries (`w1mer doctor`
    reports install/archive drift, not dependency drift).
 2. **Map — mappers (parallel).** Spawn **one read-only mapper per module**
    (a read-only batch; no writer involved). Each mapper:

@@ -53,11 +53,9 @@ broad rules come first and exceptions last).
 - Overview docs (`STACK → STRUCTURE → CONVENTIONS`) are read **on demand** —
   only when the task touches the toolchain, build profile, CI or dependency
   direction. Module docs are read one section at a time.
-- At most 1200 lines per task, 200 lines per file, ~40 lines around a located
-  symbol. Never bulk-read module docs, test corpora, generated files,
-  lockfiles or benchmark blobs.
-- Every report ends with a `Read:` line listing the files/line ranges actually
-  read, so the orchestrator can audit context waste.
+- Locate definitions and callers first, then read the relevant surrounding
+  context on demand. Never bulk-read module docs, test corpora, generated
+  files, lockfiles or benchmark blobs.
 
 
 ## Startup ritual (all roles)
@@ -112,8 +110,8 @@ the completeness gate.
 
 - Read-only. Investigates the **next** task before it becomes current, so the
   next implementer can start writing immediately (investigation lead time).
-- Output: plan doc with approach, risk list, change surface, expected value,
-  verification plan and the `Read:` set — created with
+- Output: plan doc with approach, risk list, change surface, expected value and
+  verification plan — created with
   `w1mer new detail --parent <task> --title "..."` (the CLI assigns the id and
   canonical filename) and written directly to the archive. The orchestrator
   receives only a short confirmation, not the body.

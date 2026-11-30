@@ -205,9 +205,9 @@ W1MER's codebase docs use two physical layers plus an optional orientation
 fast path:
 
 - **Orientation fast path**: an optional, script-generated `ARCH_MAP.md` /
-  `ORIENT.md` (≤120 lines) with the module table, dependency edges, entry
-  chains and "where to change what". Agents read this before the long docs,
-  so routine tasks never pay the full-docset price.
+  `ORIENT.md` (a short orientation map) with the module table, dependency
+  edges, entry chains and "where to change what". Agents read this before the
+  long docs, so routine tasks never pay the full-docset price.
 - **Stable layer**: a long-lived project map, designed to change rarely, split
   into per-module docs so an update never needs to cross documents — which
   also cuts the input/output cost and context demand of a rebuild. The
@@ -218,9 +218,11 @@ fast path:
   stable layer, forming its own document series, also queryable quickly via
   the CLI.
 
-Every role also follows a hard **read budget** (≤1200 lines per task, ≤200
-lines per file, ~40 lines around a located symbol) and reports its actual
-read set as a `Read:` line, so context waste is auditable.
+Every role also follows **context discipline**: locate definitions and callers
+first, read the relevant surrounding context on demand, and never bulk-read
+module docs, test corpora, generated files, lockfiles or benchmark blobs. Read
+in proportion to the task, so a small edit does not pay for a large refactor's
+context.
 
 In every **main batch**, the Reviewer also watches for architecture changes and
 records a one-line delta with `w1mer delta -m <module> "..."`; a periodic

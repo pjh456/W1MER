@@ -17,7 +17,8 @@ splits into a cheap global prefix + per-module docs.
 
 - `INDEX.md` — module registry (`module | doc | last_sync | note`); the
   `w1mer sync` tag namespace.
-- Optional **orientation map** (`ARCH_MAP.md` or `ORIENT.md`, ≤120 lines):
+- Optional **orientation map** (`ARCH_MAP.md` or `ORIENT.md`, a short
+  orientation map):
   crate/module table, dependency edges, entry-point chains, "where to change
   what", known co-change pairs. It is a project-generated fast path — keep a
   script (e.g. `scripts/arch_map.py`) so it can be regenerated in seconds and
@@ -46,14 +47,15 @@ concerns/known debt, architecture-impact deltas.
 - `CHANGES.md` is the changelog where reviewers record architecture-impact
   deltas during main batches.
 
-## Read budget
+## Context discipline
 
-- ≤1200 lines per task, ≤200 lines per file, ~40 lines around a located
-  symbol.
+- Locate definitions and callers first (`rg`, `git grep`, ctags,
+  compiler/RA references, the project index) and read the relevant surrounding
+  context on demand; read the hit, not the whole file.
 - Never bulk-read the module-doc set, test corpora (`tests/`, fixtures),
   generated files, lockfiles or benchmark snapshots.
-- Locate first (`rg`, `git grep`, ctags, compiler/RA references) and read the
-  hit, not the file. Record the actual read set as a `Read:` line.
+- Read in proportion to the task: a small edit needs only the local context, a
+  large refactor may need more.
 
 ## Write throttling
 

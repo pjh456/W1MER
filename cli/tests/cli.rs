@@ -847,7 +847,7 @@ fn doctor_aggregates_and_verbose_expands() {
 }
 
 #[test]
-fn doctor_flags_review_mismatch_and_arch_map_budget() {
+fn doctor_flags_review_mismatch_and_duplicate_orientation_maps() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
     f.ok(&["set", "task", "01", "--state", "reviewed"]);
@@ -855,14 +855,15 @@ fn doctor_flags_review_mismatch_and_arch_map_budget() {
         ".w1mer/review/R_01.md",
         "---\nid: R_01\ntitle: review\nstate: issues\n---\n",
     );
-    let map = (0..130)
-        .map(|i| format!("- line {i}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    f.write(".w1mer/codebase/ARCH_MAP.md", &format!("# map\n{map}\n"));
+    f.write(".w1mer/codebase/ARCH_MAP.md", "# map\n");
+    f.write(".w1mer/codebase/ORIENT.md", "# orient\n");
     let out = f.ok(&["doctor"]);
     assert!(out.contains("task/review state mismatch"), "{out}");
-    assert!(out.contains("budget 120"), "{out}");
+    assert!(
+        out.contains("both codebase/ARCH_MAP.md and codebase/ORIENT.md exist"),
+        "{out}"
+    );
+    assert!(!out.contains("budget 120"), "{out}");
     let verbose = f.ok(&["doctor", "--verbose"]);
     assert!(
         verbose.contains("reviewed but review state is issues"),

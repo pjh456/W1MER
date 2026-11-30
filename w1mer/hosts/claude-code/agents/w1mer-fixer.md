@@ -21,7 +21,7 @@ report.
 - Read the review doc (`R_<task>.md`) and fix exactly its findings.
 - **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
   project ships an orientation map (`.w1mer/codebase/ARCH_MAP.md` or
-  `ORIENT.md`), read it before anything else (~120 lines). Read `STACK →
+  `ORIENT.md`), read it before anything else. Read `STACK →
   STRUCTURE → CONVENTIONS` only when the task touches the toolchain, build
   profile, CI or dependency direction. Read only the relevant section of the
   touched module's doc — not the whole doc set.
@@ -29,12 +29,14 @@ report.
   section (for example a symbol/impact lookup CLI), load/read it first and use
   its tools instead of re-deriving locations.
 - **Locate before reading**: use `rg` / `git grep` / ctags or the project's
-  index tool, then read ~40 lines around the hit. Never read a whole file just
-  to find one symbol.
-- **Read budget**: at most 1200 lines per task, 200 lines per file. Never
-  bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report as a `Read:` line.
-- Locate the affected call sites before editing; read ~40 lines around each.
+  index tool to locate definitions and callers first, then read the relevant
+  surrounding context on demand. Never read a whole file just to find one
+  symbol.
+- **Context discipline**: never bulk-read module docs, test corpora, generated
+  files, lockfiles or benchmark blobs. Read in proportion to the task: a small
+  edit needs only the local context, a large refactor may need more.
+- Locate the affected call sites before editing; read the relevant surrounding
+  context around each.
 - Self-verify before committing, using the commands declared in
   `.w1mer/codebase/STACK.md` (typical Rust: `cargo build --workspace` +
   `cargo nextest run -p <crate>` + zero new clippy warnings).
@@ -46,6 +48,5 @@ report.
 - Pre-existing problems you find: report to the orchestrator only.
 
 - Report a compressed conclusion only: changed-file list (one line each),
-  verification result, commit hash + message, leftover risks, and a `Read:`
-  line with the files/line ranges you actually read. The orchestrator never
-  needs full code or analysis bodies.
+  verification result, commit hash + message, and leftover risks. The
+  orchestrator never needs full code or analysis bodies.

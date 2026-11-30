@@ -504,21 +504,13 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         }
     }
 
-    // 6. Orientation map budget: it is a fast path, not a second overview doc.
-    let mut maps = Vec::new();
-    for name in ["ARCH_MAP.md", "ORIENT.md"] {
-        let path = root.join("codebase").join(name);
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let lines = text.lines().count();
-            maps.push((name, lines));
-            if lines > 120 {
-                report.warn(format!(
-                    "codebase/{name} is {lines} lines (budget 120); trim it or move detail into module docs"
-                ));
-            }
-        }
-    }
-    if maps.len() > 1 {
+    // 6. Orientation maps are a fast path, not a second overview doc: having
+    // both means agents silently pick one and the other drifts.
+    let maps = ["ARCH_MAP.md", "ORIENT.md"]
+        .iter()
+        .filter(|name| root.join("codebase").join(name).is_file())
+        .count();
+    if maps > 1 {
         report.warn(
             "both codebase/ARCH_MAP.md and codebase/ORIENT.md exist; agents read only the first one",
         );
