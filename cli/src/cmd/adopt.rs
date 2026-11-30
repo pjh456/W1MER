@@ -111,14 +111,17 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
             skipped_indexed += 1;
             continue;
         }
+        // ROADMAP Doc cells use `/`; normalize Windows separators before the
+        // reference check or a referenced legacy doc gets moved by mistake.
         let rel_w1mer = src
             .strip_prefix(&root)
             .unwrap_or(src)
             .to_string_lossy()
-            .to_string();
-        let is_referenced = referenced
-            .iter()
-            .any(|d| rel_w1mer.ends_with(d.as_str()) || d.ends_with(&rel_w1mer));
+            .replace('\\', "/");
+        let is_referenced = referenced.iter().any(|d| {
+            let doc = d.replace('\\', "/");
+            rel_w1mer.ends_with(&doc) || doc.ends_with(&rel_w1mer)
+        });
         if is_referenced && !args.include_referenced {
             skipped_referenced += 1;
             plan.push(format!("skip (referenced) {rel_w1mer}"));
