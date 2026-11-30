@@ -120,7 +120,7 @@ by hand-editing indexes:
 w1mer init                    # scaffold the planning directory
 w1mer new <type> [--parent <id>] [--title "..."]   # create an entry
 w1mer adopt <type> <path> [--all] [--dry-run]     # adopt one doc, or a whole directory
-w1mer doctor [--verbose]      # read-only archive/install health check
+w1mer doctor [--verbose] [--fix]  # archive/install health; --fix repairs
 w1mer set <type> <id> --state <state> [--no-auto-parent]  # update state
 w1mer batch-start <task> [--allow-dirty] [--skip-gates]
 w1mer batch-end <task> [--allow-dirty] [--skip-gates]

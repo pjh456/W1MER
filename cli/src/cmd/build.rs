@@ -17,6 +17,15 @@ pub fn run_build(cwd: &Path, schema: &Schema) -> Result<()> {
 
 /// Build without taking the lock; callers that already hold it use this.
 pub(crate) fn build_inner(cwd: &Path, schema: &Schema) -> Result<()> {
+    build_inner_with(cwd, schema, false)
+}
+
+/// Like [`build_inner`], but suppress the per-index progress lines.
+pub(crate) fn build_inner_quiet(cwd: &Path, schema: &Schema) -> Result<()> {
+    build_inner_with(cwd, schema, true)
+}
+
+fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<()> {
     let root = cwd.join(PLANNING_DIR);
     for (name, tdef) in schema.ordered_types() {
         if name == "task" {
@@ -66,8 +75,10 @@ pub(crate) fn build_inner(cwd: &Path, schema: &Schema) -> Result<()> {
         }
         let text = replace_marked_block(&text, &rows);
         write_atomic(&idx, &text)?;
-        let rel = idx.strip_prefix(cwd).unwrap_or(&idx);
-        println!("built {}  ({} rows)", rel.display(), rows.len());
+        if !quiet {
+            let rel = idx.strip_prefix(cwd).unwrap_or(&idx);
+            println!("built {}  ({} rows)", rel.display(), rows.len());
+        }
     }
     Ok(())
 }

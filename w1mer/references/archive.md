@@ -25,7 +25,7 @@ w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
                                   [--all] [--include-referenced]
                                   [--dry-run] [--no-build]
                                   # adopt one doc, or every unindexed doc in a dir
-w1mer doctor [--verbose] [--json] # read-only archive/install health check
+w1mer doctor [--verbose] [--json] [--fix] # archive/install health; --fix repairs
 w1mer set <type> <id> --state <state> [--effect "..." (task rows)]
                                    [--section <s> (task: move the row across
                                     sections — re-prioritization)]

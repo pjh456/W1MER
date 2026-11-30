@@ -233,13 +233,16 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Check archive/install health (read-only)
+    /// Check archive/install health (optionally repair)
     Doctor {
         #[arg(long)]
         json: bool,
         /// List every finding instead of aggregating readiness/drift warnings
         #[arg(long)]
         verbose: bool,
+        /// Repair parent/child contradictions and rebuild every INDEX first
+        #[arg(long)]
+        fix: bool,
     },
     /// Run the project gates declared in schema.yaml
     Gate {
@@ -515,7 +518,9 @@ fn real_main() -> Result<i32> {
             cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?
         }
         Cmd::Sync { apply, json } => cmd::codebase::run_sync(&cwd, &schema, *apply, *json)?,
-        Cmd::Doctor { json, verbose } => return cmd::doctor::run(&cwd, &schema, *json, *verbose),
+        Cmd::Doctor { json, verbose, fix } => {
+            return cmd::doctor::run(&cwd, &schema, *json, *verbose, *fix)
+        }
         Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,
         Cmd::Require { .. } => unreachable!(),
         Cmd::Archive {

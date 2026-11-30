@@ -11,7 +11,7 @@ use crate::assets;
 use crate::cmd::series::{doc_cell_status, review_doc_for, walk};
 use crate::frontmatter;
 use crate::schema::Schema;
-use crate::util::PLANNING_DIR;
+use crate::util::{write_atomic, PLANNING_DIR};
 
 struct Report {
     errors: Vec<String>,
@@ -27,7 +27,101 @@ impl Report {
     }
 }
 
-pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32> {
+/// Repair both parent/child state contradictions until the roadmap is
+/// consistent again. Returns the rewritten text and how many rows changed.
+fn fix_parent_contradictions(
+    text: &str,
+    zh: bool,
+    open_states: &[String],
+) -> Result<(String, usize)> {
+    let mut text = text.to_string();
+    let mut fixed = 0usize;
+    // Each pass changes at least one row and there are finitely many rows.
+    let max_passes = crate::roadmap::all_rows(&text).len().saturating_mul(2) + 4;
+    for _ in 0..max_passes {
+        let rows = crate::roadmap::all_rows(&text);
+
+        // A closed parent must not have an open descendant: reopen its chain.
+        let reopen_from = rows.iter().find_map(|parent| {
+            if parent.is_open_in(open_states) {
+                return None;
+            }
+            let prefix = format!("{}.", parent.id);
+            rows.iter()
+                .find(|kid| kid.id.starts_with(&prefix) && kid.is_open_in(open_states))
+                .map(|kid| kid.id.clone())
+        });
+        if let Some(kid) = reopen_from {
+            let (next, reopened) =
+                crate::cmd::roadmap_cmds::auto_reopen_ancestors(&text, &kid, zh, open_states)?;
+            if reopened.is_empty() || next == text {
+                break;
+            }
+            text = next;
+            fixed += reopened.len();
+            continue;
+        }
+
+        // An open parent whose descendants are all closed must be closed.
+        let close_from = rows.iter().find_map(|parent| {
+            if !parent.is_open_in(open_states) {
+                return None;
+            }
+            let prefix = format!("{}.", parent.id);
+            let kids: Vec<&crate::roadmap::TaskRow> = rows
+                .iter()
+                .filter(|kid| kid.id.starts_with(&prefix))
+                .collect();
+            if !kids.is_empty() && kids.iter().all(|kid| !kid.is_open_in(open_states)) {
+                kids.first().map(|kid| kid.id.clone())
+            } else {
+                None
+            }
+        });
+        if let Some(kid) = close_from {
+            let (next, closed) =
+                crate::cmd::roadmap_cmds::auto_close_ancestors(&text, &kid, zh, open_states)?;
+            if closed.is_empty() || next == text {
+                break;
+            }
+            text = next;
+            fixed += closed.len();
+            continue;
+        }
+        break;
+    }
+    Ok((text, fixed))
+}
+
+pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) -> Result<i32> {
+    if fix {
+        // The repair itself must be one critical section: other agents may be
+        // writing rows or indexes at the same time.
+        let guard = crate::state::lock(cwd)?;
+        let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
+        if road.exists() {
+            let text = std::fs::read_to_string(&road)?;
+            let open_states = schema
+                .types
+                .get("task")
+                .map(|t| t.open_states.as_slice())
+                .unwrap_or(&[]);
+            let (next, fixed) = fix_parent_contradictions(&text, schema.zh(), open_states)?;
+            if fixed > 0 && next != text {
+                write_atomic(&road, &next)?;
+                if !json {
+                    println!("doctor --fix: repaired {fixed} parent/child contradiction(s)");
+                }
+            }
+        }
+        if json {
+            crate::cmd::build::build_inner_quiet(cwd, schema)?;
+        } else {
+            crate::cmd::build::build_inner(cwd, schema)?;
+        }
+        drop(guard);
+    }
+
     let mut report = Report {
         errors: Vec::new(),
         warns: Vec::new(),

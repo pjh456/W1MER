@@ -921,6 +921,63 @@ fn doctor_flags_closed_parent_with_open_child() {
 }
 
 #[test]
+fn doctor_fix_repairs_parent_contradictions_and_rebuilds_indexes() {
+    let f = Fixture::new();
+    // Tree 1: closed parent with an open child.
+    f.ok(&["new", "task", "--section", "perf", "--title", "父一"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子一"]);
+    f.ok(&["set", "task", "01", "--state", "done", "--no-auto-close"]);
+    // Tree 2: open parent whose only child is already closed.
+    f.ok(&["new", "task", "--section", "perf", "--title", "父二"]);
+    f.ok(&["new", "task", "--parent", "02", "--title", "子二"]);
+    f.ok(&["set", "task", "02.1", "--state", "done", "--no-auto-close"]);
+    // `new` does not rebuild INDEX files, so detail/INDEX.md stays stale.
+    f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
+    assert!(
+        !f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
+        "fixture INDEX is not stale"
+    );
+
+    let before = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        before.contains("parent 01 is closed but has open descendants"),
+        "{before}"
+    );
+    assert!(
+        before.contains("parent 02 is open but all descendants are closed"),
+        "{before}"
+    );
+
+    let fixed = f.ok(&["doctor", "--fix"]);
+    assert!(fixed.contains("repaired 2 parent/child"), "{fixed}");
+
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(
+        road.contains("| 01 | 父一 | detail/01_方案.md | todo |"),
+        "{road}"
+    );
+    assert!(road.contains("| 02 | 父二 | — | done |"), "{road}");
+    assert!(
+        f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
+        "doctor --fix did not rebuild detail/INDEX.md"
+    );
+
+    let after = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        !after.contains("is closed but has open descendants"),
+        "{after}"
+    );
+    assert!(
+        !after.contains("is open but all descendants are closed"),
+        "{after}"
+    );
+    // JSON mode stays machine-readable (build progress is suppressed).
+    let json = f.ok(&["doctor", "--fix", "--json"]);
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(parsed["warnings"].is_array(), "{json}");
+}
+
+#[test]
 fn delta_command_appends_and_dedupes() {
     let f = Fixture::new();
     f.ok(&["delta", "-m", "gc", "contract moved"]);
