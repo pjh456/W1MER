@@ -321,6 +321,9 @@ fn real_main() -> Result<i32> {
         return Ok(0);
     }
 
+    // `Init`/`Install` above need the real cwd; every archive command works
+    // from any subdirectory of an initialized project.
+    let cwd = util::find_project_root(&cwd);
     let schema = Schema::load(&cwd)?;
 
     match &cli.cmd {

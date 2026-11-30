@@ -7,6 +7,22 @@ use std::path::{Path, PathBuf};
 
 pub const PLANNING_DIR: &str = ".w1mer";
 
+/// Walk upward from `start` to the nearest ancestor that holds a
+/// `.w1mer/schema.yaml`.
+///
+/// Running `w1mer list` from a project subdirectory must address the same
+/// archive as running it from the project root. Uninitialized directories
+/// return `start` unchanged, so `w1mer init` (and the standard "schema.yaml
+/// not found" error) keep working exactly as before.
+pub fn find_project_root(start: &Path) -> PathBuf {
+    for dir in start.ancestors() {
+        if dir.join(PLANNING_DIR).join("schema.yaml").is_file() {
+            return dir.to_path_buf();
+        }
+    }
+    start.to_path_buf()
+}
+
 /// Hand-rolled UTC ISO-8601 (`2026-11-30T07:00:00Z`), avoiding a date crate.
 pub fn now_iso() -> String {
     let secs = std::time::SystemTime::now()
@@ -182,6 +198,25 @@ mod tests {
         let s = now_iso();
         assert_eq!(s.len(), 20);
         assert!(s.ends_with('Z'));
+    }
+
+    #[test]
+    fn find_project_root_walks_up_and_falls_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(PLANNING_DIR)).unwrap();
+        std::fs::write(root.join(PLANNING_DIR).join("schema.yaml"), "types: {}\n").unwrap();
+        let deep = root.join("sub").join("deep");
+        std::fs::create_dir_all(&deep).unwrap();
+
+        assert_eq!(find_project_root(&deep), root);
+        assert_eq!(find_project_root(root), root);
+
+        // No ancestor has an archive: the start directory is returned as-is.
+        let other = tempfile::tempdir().unwrap();
+        let orphan = other.path().join("a").join("b");
+        std::fs::create_dir_all(&orphan).unwrap();
+        assert_eq!(find_project_root(&orphan), orphan);
     }
 
     #[test]

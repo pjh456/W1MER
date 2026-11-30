@@ -33,6 +33,13 @@ impl Fixture {
         c
     }
 
+    /// Run the binary from a directory below the project root.
+    fn cmd_in(&self, dir: &str) -> Command {
+        let mut c = Command::cargo_bin("w1mer").unwrap();
+        c.current_dir(self.path().join(dir));
+        c
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         self.cmd().args(args).output().unwrap()
     }
@@ -125,6 +132,37 @@ fn init_and_create_entries() {
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
     assert_eq!(json["tasks"][0]["id"], "01");
     assert_eq!(json["types"]["detail"][0]["id"], "01");
+}
+
+#[test]
+fn commands_find_the_project_root_from_a_nested_subdirectory() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "嵌套目录"]);
+    std::fs::create_dir_all(f.path().join("sub/deep")).unwrap();
+
+    let list = f.cmd_in("sub/deep").arg("list").output().unwrap();
+    assert!(
+        list.status.success(),
+        "list from sub/deep failed: {}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&list.stdout).contains("嵌套目录"),
+        "list did not read the project archive: {}",
+        String::from_utf8_lossy(&list.stdout)
+    );
+
+    let status = f.cmd_in("sub/deep").arg("status").output().unwrap();
+    assert!(
+        status.status.success(),
+        "status from sub/deep failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("no active batch"),
+        "{}",
+        String::from_utf8_lossy(&status.stdout)
+    );
 }
 
 #[test]
