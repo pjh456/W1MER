@@ -50,9 +50,6 @@ permissions:
     resource: "git cherry-pick*"
     effect: deny
   - action: shell
-    resource: "git filter-branch*"
-    effect: deny
-  - action: shell
     resource: "cargo *"
     effect: deny
   - action: shell
