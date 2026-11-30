@@ -46,6 +46,77 @@ fn canonical_id_re(tdef: &TypeDef, domain: Option<&str>) -> Option<regex::Regex>
     regex::Regex::new(&format!("^{pat}$")).ok()
 }
 
+/// Title precedence: explicit flag, frontmatter, first H1, source filename.
+fn derive_title(
+    meta: &frontmatter::Meta,
+    body: &str,
+    src: &Path,
+    explicit: Option<&str>,
+) -> String {
+    explicit
+        .map(str::to_string)
+        .or_else(|| frontmatter::get(meta, "title").map(str::to_string))
+        .or_else(|| {
+            body.lines()
+                .find_map(|l| l.strip_prefix("# ").map(|s| s.trim().to_string()))
+        })
+        .unwrap_or_else(|| {
+            src.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc")
+                .to_string()
+        })
+}
+
+/// Write identity frontmatter and return the canonical destination path.
+fn set_identity(
+    cwd: &Path,
+    tdef: &TypeDef,
+    args: &AdoptArgs<'_>,
+    meta: &mut frontmatter::Meta,
+    nid: &str,
+    title: &str,
+    state: &str,
+) -> PathBuf {
+    frontmatter::set(meta, "id", nid);
+    frontmatter::set(meta, "title", title);
+    frontmatter::set(meta, "state", state);
+    if let Some(task) = args.task {
+        frontmatter::set(meta, "task", task);
+    }
+    if let Some(domain) = args.domain {
+        frontmatter::set(meta, "domain", domain);
+    }
+    let slug = args
+        .slug
+        .map(str::to_string)
+        .unwrap_or_else(|| slugify(title));
+    let fname = tdef
+        .file_pattern()
+        .replace("{id}", nid)
+        .replace("{slug}", &slug);
+    cwd.join(PLANNING_DIR).join(&tdef.dir).join(&fname)
+}
+
+/// Write the destination and drop the source when the move is real.
+fn write_and_remove(dst: &Path, src: &Path, meta: &frontmatter::Meta, body: &str) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    frontmatter::write(dst, meta, body)?;
+    if src.canonicalize().ok() != dst.canonicalize().ok() {
+        std::fs::remove_file(src)?;
+    }
+    Ok(())
+}
+
+fn rel_display(cwd: &Path, path: &Path) -> String {
+    path.strip_prefix(cwd)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .to_string()
+}
+
 /// Doc references from ROADMAP rows (first token of the Doc cell).
 fn referenced_docs(cwd: &Path) -> Vec<String> {
     let text =
@@ -138,20 +209,7 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
                 continue;
             }
         };
-        let heading = body
-            .lines()
-            .find_map(|l| l.strip_prefix("# ").map(|s| s.trim().to_string()));
-        let title = args
-            .title
-            .map(str::to_string)
-            .or_else(|| frontmatter::get(&meta, "title").map(str::to_string))
-            .or(heading)
-            .unwrap_or_else(|| {
-                src.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("doc")
-                    .to_string()
-            });
+        let title = derive_title(&meta, &body, src, args.title);
         // A batch over legacy docs must not abort on one odd state value.
         // An explicit --state is still validated strictly.
         let derived_state = args
@@ -185,29 +243,8 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
         };
         existing.push(nid.clone());
 
-        frontmatter::set(&mut meta, "id", &nid);
-        frontmatter::set(&mut meta, "title", &title);
-        frontmatter::set(&mut meta, "state", &state);
-        if let Some(task) = args.task {
-            frontmatter::set(&mut meta, "task", task);
-        }
-        if let Some(domain) = args.domain {
-            frontmatter::set(&mut meta, "domain", domain);
-        }
-        let slug = args
-            .slug
-            .map(str::to_string)
-            .unwrap_or_else(|| slugify(&title));
-        let fname = tdef
-            .file_pattern()
-            .replace("{id}", &nid)
-            .replace("{slug}", &slug);
-        let dst = cwd.join(PLANNING_DIR).join(&tdef.dir).join(&fname);
-        let rel_dst = dst
-            .strip_prefix(cwd)
-            .unwrap_or(&dst)
-            .to_string_lossy()
-            .to_string();
+        let dst = set_identity(cwd, tdef, args, &mut meta, &nid, &title, &state);
+        let rel_dst = rel_display(cwd, &dst);
 
         if dst.exists() && dst.canonicalize().ok() != src.canonicalize().ok() {
             plan.push(format!(
@@ -220,16 +257,7 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
             adopted += 1;
             continue;
         }
-        let written = (|| -> Result<()> {
-            if let Some(parent) = dst.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            frontmatter::write(&dst, &meta, &body)?;
-            if src.canonicalize().ok() != dst.canonicalize().ok() {
-                std::fs::remove_file(src)?;
-            }
-            Ok(())
-        })();
+        let written = write_and_remove(&dst, src, &meta, &body);
         match written {
             Ok(()) => adopted += 1,
             Err(e) => {
@@ -318,20 +346,7 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
         );
     }
     let (mut meta, body) = frontmatter::read(&src)?;
-    let heading = body
-        .lines()
-        .find_map(|l| l.strip_prefix("# ").map(|s| s.trim().to_string()));
-    let title = args
-        .title
-        .map(str::to_string)
-        .or_else(|| frontmatter::get(&meta, "title").map(str::to_string))
-        .or(heading)
-        .unwrap_or_else(|| {
-            src.file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("doc")
-                .to_string()
-        });
+    let title = derive_title(&meta, &body, &src, args.title);
     let state = args
         .state
         .map(str::to_string)
@@ -339,41 +354,16 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
         .unwrap_or_else(|| tdef.first_state().to_string());
     valid_state(tdef, &state)?;
 
-    frontmatter::set(&mut meta, "id", &nid);
-    frontmatter::set(&mut meta, "title", &title);
-    frontmatter::set(&mut meta, "state", &state);
-    if let Some(task) = args.task {
-        frontmatter::set(&mut meta, "task", task);
-    }
-    if let Some(domain) = args.domain {
-        frontmatter::set(&mut meta, "domain", domain);
-    }
-    let slug = args
-        .slug
-        .map(str::to_string)
-        .unwrap_or_else(|| slugify(&title));
-    let fname = tdef
-        .file_pattern()
-        .replace("{id}", &nid)
-        .replace("{slug}", &slug);
-    let dst = cwd.join(PLANNING_DIR).join(&tdef.dir).join(&fname);
-    let rel_src = src
-        .strip_prefix(cwd)
-        .unwrap_or(&src)
-        .to_string_lossy()
-        .to_string();
-    let rel_dst = dst
-        .strip_prefix(cwd)
-        .unwrap_or(&dst)
-        .to_string_lossy()
-        .to_string();
+    let dst = set_identity(cwd, tdef, args, &mut meta, &nid, &title, &state);
+    let rel_src = rel_display(cwd, &src);
+    let rel_dst = rel_display(cwd, &dst);
 
     if src_canon == dst.canonicalize().unwrap_or_else(|_| dst.clone()) {
         if args.dry_run {
             println!("would normalize {rel_src} in place  (id={nid})");
             return Ok(());
         }
-        frontmatter::write(&dst, &meta, &body)?;
+        write_and_remove(&dst, &src, &meta, &body)?;
         println!("adopted {rel_src} in place  (id={nid})");
     } else {
         if dst.exists() {
@@ -383,11 +373,7 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
             println!("would adopt {rel_src} -> {rel_dst}  (id={nid})");
             return Ok(());
         }
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        frontmatter::write(&dst, &meta, &body)?;
-        std::fs::remove_file(&src)?;
+        write_and_remove(&dst, &src, &meta, &body)?;
         println!("adopted {rel_src} -> {rel_dst}  (id={nid})");
     }
     if !args.no_build {
