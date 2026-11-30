@@ -14,23 +14,7 @@ next implementer can start writing code immediately (investigation lead time).
   file, or get the base hash from `w1mer status` and use `git show <base>:<path>`
   / `git grep <pat> <base>`.
 - **Read-only.** Do not write code, compile, format, run tests or commit.
-- **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
-  project ships an orientation map (`.w1mer/codebase/ARCH_MAP.md` or
-  `ORIENT.md`), read it before anything else. Read `STACK →
-  STRUCTURE → CONVENTIONS` only when the task touches the toolchain, build
-  profile, CI or dependency direction. Read only the relevant section of the
-  touched module's doc — not the whole doc set.
-- If the project ships a local orientation skill or an `AGENTS.md` orient
-  section (for example a symbol/impact lookup CLI), load/read it first and use
-  its tools instead of re-deriving locations.
-- **Locate before reading**: use `rg` / `git grep` / ctags or the project's
-  index tool to locate definitions and callers first, then read the relevant
-  surrounding context on demand. Never read a whole file just to find one
-  symbol.
-- **Context discipline**: never bulk-read module docs, test corpora, generated
-  files, lockfiles or benchmark blobs. Read in proportion to the task: a small
-  edit needs only the local context, a large refactor may need more.
-- Investigate the assigned task: approach, risk list, change surface (files,
+{{context_block}}- Investigate the assigned task: approach, risk list, change surface (files,
   symbols, line ranges), expected value, and a verification plan the
   implementer can execute.
 - Write the full analysis directly to the archive:

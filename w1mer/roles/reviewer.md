@@ -9,23 +9,7 @@ code only** — never working-tree half-done work.
   already ran `batch-start`; does it on its behalf if compacted), then
   `w1mer role-join <task> <role>` to record your liveness for the batch
   completeness gate.
-- **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
-  project ships an orientation map (`.w1mer/codebase/ARCH_MAP.md` or
-  `ORIENT.md`), read it before anything else. Read `STACK →
-  STRUCTURE → CONVENTIONS` only when the task touches the toolchain, build
-  profile, CI or dependency direction. Read only the relevant section of the
-  touched module's doc — not the whole doc set.
-- If the project ships a local orientation skill or an `AGENTS.md` orient
-  section (for example a symbol/impact lookup CLI), load/read it first and use
-  its tools instead of re-deriving locations.
-- **Locate before reading**: use `rg` / `git grep` / ctags or the project's
-  index tool to locate definitions and callers first, then read the relevant
-  surrounding context on demand. Never read a whole file just to find one
-  symbol.
-- **Context discipline**: never bulk-read module docs, test corpora, generated
-  files, lockfiles or benchmark blobs. Read in proportion to the task: a small
-  edit needs only the local context, a large refactor may need more.
-- Read the previous task's committed work with `w1mer show <prev-task>` (the
+{{context_block}}- Read the previous task's committed work with `w1mer show <prev-task>` (the
   cumulative diff base..end), `w1mer show <prev-task> --files` (changed
   paths and counts), and `w1mer show <prev-task> --file <path> --at end`
   for post-change content — never the working tree.

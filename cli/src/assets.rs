@@ -121,3 +121,67 @@ pub static HOST_AGENTS: &[(&str, &str, &[u8])] = &[
         host!("codex/agents/w1mer-reviewer.toml").bytes,
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    /// The generated host files are committed because the binary embeds them.
+    /// This guards the other direction: `assets::HOST_AGENTS` must stay in
+    /// lockstep with the hand-edited roles and the shared snippets manifest.
+    #[test]
+    fn embedded_host_agents_match_role_snippets() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../w1mer");
+        let manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("hosts/agents.json")).unwrap())
+                .unwrap();
+        let snippets = manifest["snippets"].as_object().unwrap();
+
+        let mut bodies: BTreeMap<String, String> = BTreeMap::new();
+        for role in manifest["roles"].as_object().unwrap().keys() {
+            let text =
+                std::fs::read_to_string(root.join("roles").join(format!("{role}.md"))).unwrap();
+            let mut body = text.trim_start_matches('\n').to_string();
+            for (key, value) in snippets {
+                body = body.replace(
+                    &format!("{{{{{key}}}}}"),
+                    value.as_str().expect("snippet must be a string"),
+                );
+            }
+            assert!(
+                !body.contains("{{"),
+                "role {role} still has an unexpanded placeholder"
+            );
+            bodies.insert(role.clone(), body);
+        }
+
+        for (host, rel, bytes) in HOST_AGENTS {
+            let role = match *host {
+                "opencode" => rel.strip_suffix(".md").unwrap(),
+                "claude-code" => rel
+                    .strip_prefix("w1mer-")
+                    .and_then(|r| r.strip_suffix(".md"))
+                    .unwrap(),
+                "codex" => rel
+                    .strip_prefix("w1mer-")
+                    .and_then(|r| r.strip_suffix(".toml"))
+                    .unwrap(),
+                other => panic!("unknown host {other}"),
+            };
+            let body = bodies
+                .get(role)
+                .unwrap_or_else(|| panic!("no role body for {role}"));
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert!(
+                text.contains(body.as_str()),
+                "{host}/{rel} does not embed the expanded body of role {role}"
+            );
+            assert!(
+                !text.contains("{{"),
+                "{host}/{rel} has an unexpanded placeholder"
+            );
+        }
+    }
+}

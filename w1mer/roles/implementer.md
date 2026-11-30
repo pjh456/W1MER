@@ -10,23 +10,7 @@ agent compiles or writes code while you work.
   `w1mer role-join <task> <role>` to record your liveness for the batch
   completeness gate.
 - Read the plan document for your task first.
-- **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
-  project ships an orientation map (`.w1mer/codebase/ARCH_MAP.md` or
-  `ORIENT.md`), read it before anything else. Read `STACK →
-  STRUCTURE → CONVENTIONS` only when the task touches the toolchain, build
-  profile, CI or dependency direction. Read only the relevant section of the
-  touched module's doc — not the whole doc set.
-- If the project ships a local orientation skill or an `AGENTS.md` orient
-  section (for example a symbol/impact lookup CLI), load/read it first and use
-  its tools instead of re-deriving locations.
-- **Locate before reading**: use `rg` / `git grep` / ctags or the project's
-  index tool to locate definitions and callers first, then read the relevant
-  surrounding context on demand. Never read a whole file just to find one
-  symbol.
-- **Context discipline**: never bulk-read module docs, test corpora, generated
-  files, lockfiles or benchmark blobs. Read in proportion to the task: a small
-  edit needs only the local context, a large refactor may need more.
-- Locate before editing: find the definition/callers, read the relevant
+{{context_block}}- Locate before editing: find the definition/callers, read the relevant
   surrounding context, then change. Cross a module boundary only through its
   interface (the module doc's *Contracts* section).
 - Self-verify before committing, using the commands declared in

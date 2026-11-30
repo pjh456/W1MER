@@ -39,8 +39,11 @@ def toml_escape(value: str) -> str:
 def render(manifest: dict, bodies: dict[str, str]) -> dict[Path, str]:
     files: dict[Path, str] = {}
     perms = manifest["opencode_permissions"]
+    snippets = manifest.get("snippets", {})
     for role, meta in manifest["roles"].items():
         body = bodies[role]
+        for key, value in snippets.items():
+            body = body.replace("{{" + key + "}}", value)
         desc = meta["description"]
 
         # OpenCode: frontmatter with the ordered permission list.
