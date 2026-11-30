@@ -58,6 +58,7 @@ jobs:
           mkdir -p "dist/$stage"
           cp "cli/target/${{ matrix.target }}/release/w1mer" "dist/$stage/"
           cp cli/README.md "dist/$stage/" 2>/dev/null || true
+          cp LICENSE "dist/$stage/" 2>/dev/null || true
           tar -C dist -czf "dist/$stage.tar.gz" "$stage"
           (cd dist && sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256")
 

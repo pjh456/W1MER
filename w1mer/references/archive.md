@@ -12,6 +12,8 @@ indexes.
 
 ```sh
 w1mer init                       # scaffold the planning directory from templates
+w1mer install [--host opencode|claude-code|codex|all] [--link] [--bin-dir DIR]
+                                 # copy embedded agents + put this binary on PATH
 w1mer new <type> [--parent <id>] [--title "..."] [--doc "..." (task)]
                                   [--slug <text>] [--domain <d> (perf)]
                                   [--section <s> (task: marker in ROADMAP.md;
