@@ -250,6 +250,29 @@ pub fn row_section(text: &str, id: &str) -> Option<String> {
 /// below by id with the defer counter reset. Unknown states are kept at the
 /// end instead of being dropped (a silent data-loss footgun in the original).
 pub fn re_rank(text: &str) -> (String, Vec<(String, Vec<String>)>) {
+    re_rank_with_states(text, &[], &[])
+}
+
+/// Schema-aware re-rank. Empty state lists keep the built-in task protocol.
+pub fn re_rank_with_states(
+    text: &str,
+    open_states: &[String],
+    closed_states: &[String],
+) -> (String, Vec<(String, Vec<String>)>) {
+    let is_open = |state: &str| {
+        if open_states.is_empty() {
+            matches!(state, "todo" | "issue")
+        } else {
+            open_states.iter().any(|s| s == state)
+        }
+    };
+    let is_closed = |state: &str| {
+        if closed_states.is_empty() {
+            matches!(state, "done" | "reviewed")
+        } else {
+            closed_states.iter().any(|s| s == state)
+        }
+    };
     let mut text = lf(text).into_owned();
     let mut moves = Vec::new();
     let secs = sections(&text);
@@ -261,17 +284,17 @@ pub fn re_rank(text: &str) -> (String, Vec<(String, Vec<String>)>) {
             .collect();
         let mut open: Vec<(String, Vec<String>)> = parsed
             .iter()
-            .filter(|(_, c)| matches!(c[2].as_str(), "todo" | "issue"))
+            .filter(|(_, c)| is_open(&c[2]))
             .cloned()
             .collect();
         let mut closed: Vec<(String, Vec<String>)> = parsed
             .iter()
-            .filter(|(_, c)| matches!(c[2].as_str(), "done" | "reviewed"))
+            .filter(|(_, c)| !is_open(&c[2]) && is_closed(&c[2]))
             .cloned()
             .collect();
         let other: Vec<(String, Vec<String>)> = parsed
             .iter()
-            .filter(|(_, c)| !matches!(c[2].as_str(), "todo" | "issue" | "done" | "reviewed"))
+            .filter(|(_, c)| !is_open(&c[2]) && !is_closed(&c[2]))
             .cloned()
             .collect();
         open.sort_by(|a, b| {
@@ -530,6 +553,27 @@ mod tests {
         let (t, _) = re_rank(&t);
         let ids: Vec<String> = all_rows(&t).into_iter().map(|r| r.id).collect();
         assert_eq!(ids, vec!["02", "01"]);
+    }
+
+    #[test]
+    fn rerank_uses_custom_open_and_closed_states() {
+        let t = insert_row(DOC, "01", "a", "—", "perf").unwrap();
+        let t = insert_row(&t, "02", "b", "—", "perf").unwrap();
+        let t = insert_row(&t, "03", "c", "—", "perf").unwrap();
+        let t = set_row(&t, "02", Some("blocked"), None, None, None).unwrap();
+        let t = set_row(&t, "03", Some("cancelled"), None, None, None).unwrap();
+        let t = defer_row(&t, "02").unwrap().0;
+        let t = defer_row(&t, "03").unwrap().0;
+        let t = defer_row(&t, "03").unwrap().0;
+
+        let (ranked, _) =
+            re_rank_with_states(&t, &["blocked".to_string()], &["cancelled".to_string()]);
+        let rows = all_rows(&ranked);
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        // `blocked` is open (and deferred first); `cancelled` is closed and its
+        // defer counter resets; `todo` is unknown to this schema and stays last.
+        assert_eq!(ids, vec!["02", "03", "01"]);
+        assert_eq!(rows[1].defer(), 0);
     }
 
     #[test]

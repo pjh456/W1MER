@@ -87,6 +87,13 @@ impl Fixture {
         text.push_str(extra);
         std::fs::write(p, text).unwrap();
     }
+
+    fn schema_replace(&self, from: &str, to: &str) {
+        let p = self.path().join(".w1mer/schema.yaml");
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains(from), "schema has no {from:?}");
+        std::fs::write(p, text.replace(from, to)).unwrap();
+    }
 }
 
 fn full_batch(f: &Fixture, task: &str, kind: &str) {
@@ -389,6 +396,45 @@ fn open_batch_is_resumed_not_rescheduled() {
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
     assert_eq!(json["mode"], "resume");
     assert_eq!(json["current"], "01");
+}
+
+#[test]
+fn re_rank_and_next_honor_custom_task_states() {
+    let f = Fixture::new();
+    f.schema_replace(
+        "states: [todo, done, reviewed, issue]",
+        "states: [todo, blocked, done, reviewed, issue, cancelled]",
+    );
+    f.schema_replace(
+        "open_states: [todo, issue]",
+        "open_states: [todo, issue, blocked]",
+    );
+    f.schema_replace(
+        "closed_states: [done, reviewed]",
+        "closed_states: [done, reviewed, cancelled]",
+    );
+    f.ok(&["new", "task", "--section", "perf", "--title", "一"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "二"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "三"]);
+    f.ok(&["set", "task", "02", "--state", "blocked"]);
+    f.ok(&["set", "task", "03", "--state", "cancelled"]);
+    f.ok(&["defer", "02"]);
+    f.ok(&["defer", "03"]);
+    f.ok(&["defer", "03"]);
+
+    f.ok(&["re-rank"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    let p02 = road.find("| 02 |").expect("row 02");
+    let p01 = road.find("| 01 |").expect("row 01");
+    let p03 = road.find("| 03 |").expect("row 03");
+    // `blocked` is open (deferred first), `todo` is still open, and the custom
+    // closed `cancelled` row moves to the bottom with its defer reset.
+    assert!(p02 < p01 && p01 < p03, "{road}");
+    assert!(road.contains("| 03 | 三 | — | cancelled | 0 |"), "{road}");
+
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["implementer"]["task"], "02", "{json}");
+    assert_eq!(json["explorer"]["task"], "01", "{json}");
 }
 
 #[test]

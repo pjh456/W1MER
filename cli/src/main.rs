@@ -506,7 +506,7 @@ fn real_main() -> Result<i32> {
             )?
         }
         Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,
-        Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd)?,
+        Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd, &schema)?,
         Cmd::Build => cmd::build::run_build(&cwd, &schema)?,
         Cmd::Delta { module, text } => {
             cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?

@@ -27,6 +27,14 @@ fn task_open_states(schema: &Schema) -> &[String] {
         .unwrap_or(&[])
 }
 
+fn task_closed_states(schema: &Schema) -> &[String] {
+    schema
+        .types
+        .get("task")
+        .map(|t| t.closed_states.as_slice())
+        .unwrap_or(&[])
+}
+
 pub struct SetTaskArgs<'a> {
     pub id: &'a str,
     pub state: Option<&'a str>,
@@ -245,14 +253,18 @@ pub fn run_defer(cwd: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn run_re_rank(cwd: &Path) -> Result<()> {
+pub fn run_re_rank(cwd: &Path, schema: &Schema) -> Result<()> {
     let road = roadmap_path(cwd);
     if !road.exists() {
         bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
     }
     let _guard = crate::state::lock(cwd)?;
     let text = std::fs::read_to_string(&road)?;
-    let (text, moves) = crate::roadmap::re_rank(&text);
+    let (text, moves) = crate::roadmap::re_rank_with_states(
+        &text,
+        task_open_states(schema),
+        task_closed_states(schema),
+    );
     write_atomic(&road, &text)?;
     if moves.is_empty() {
         println!("no changes");
@@ -319,9 +331,10 @@ pub fn print_tasks(
         return Ok(());
     }
     println!("\n[task]");
+    let open_states = task_open_states(schema);
     let mut starred = false;
     for row in rows {
-        let star = if !starred && row.is_open() {
+        let star = if !starred && row.is_open_in(open_states) {
             starred = true;
             "*"
         } else {
@@ -350,20 +363,16 @@ pub fn open_leaves(cwd: &Path, schema: &Schema) -> Result<Vec<crate::roadmap::Ta
         return Ok(Vec::new());
     }
     let text = std::fs::read_to_string(&road)?;
-    let rows = crate::roadmap::ordered_rows(
-        &text,
-        false,
-        &schema.frozen_sections,
-        task_open_states(schema),
-    );
+    let open_states = task_open_states(schema);
+    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections, open_states);
     let open_ids: Vec<String> = rows
         .iter()
-        .filter(|r| r.is_open())
+        .filter(|r| r.is_open_in(open_states))
         .map(|r| r.id.clone())
         .collect();
     Ok(rows
         .into_iter()
-        .filter(|r| r.is_open())
+        .filter(|r| r.is_open_in(open_states))
         .filter(|r| {
             let prefix = format!("{}.", r.id);
             !open_ids.iter().any(|id| id.starts_with(&prefix))
@@ -387,13 +396,10 @@ pub fn open_epics(cwd: &Path, schema: &Schema) -> Result<Vec<String>> {
     let Ok(text) = std::fs::read_to_string(road) else {
         return Ok(Vec::new());
     };
-    let rows = crate::roadmap::ordered_rows(
-        &text,
-        false,
-        &schema.frozen_sections,
-        task_open_states(schema),
-    );
-    let open: Vec<&crate::roadmap::TaskRow> = rows.iter().filter(|r| r.is_open()).collect();
+    let open_states = task_open_states(schema);
+    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections, open_states);
+    let open: Vec<&crate::roadmap::TaskRow> =
+        rows.iter().filter(|r| r.is_open_in(open_states)).collect();
     Ok(open
         .iter()
         .filter(|r| {
