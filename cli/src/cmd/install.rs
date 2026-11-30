@@ -56,17 +56,12 @@ pub fn pick_bin_dir() -> Option<PathBuf> {
     dirs.into_iter().find(|d| d.is_dir() && is_writable(d))
 }
 
-#[cfg(unix)]
+/// Probe writability by actually creating a temp file. Permission bits alone
+/// lie on Unix: `/usr/local/bin` is root-owned `0755`, so `0o222` is non-zero
+/// even though a normal user cannot write there. `tempfile` tests the real
+/// effective permission on every platform.
 fn is_writable(dir: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir)
-        .map(|m| m.permissions().mode() & 0o222 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_writable(dir: &Path) -> bool {
-    std::fs::metadata(dir).is_ok()
+    tempfile::NamedTempFile::new_in(dir).is_ok()
 }
 
 pub fn run(args: &InstallArgs) -> Result<()> {
@@ -211,4 +206,36 @@ fn install_self(bin_dir: &Path, link: bool) -> Result<()> {
     std::fs::rename(&tmp, &dst).with_context(|| format!("cannot install {}", dst.display()))?;
     println!("installed CLI -> {}", dst.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_writable_probes_the_filesystem() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_writable(dir.path()));
+        // A path that does not exist cannot host a temp file.
+        assert!(!is_writable(&dir.path().join("missing")));
+        // The probe leaves no file behind.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_writable_rejects_a_read_only_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ro = dir.path().join("readonly");
+        std::fs::create_dir(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root bypasses permission bits; only assert where the OS denies us.
+        let denied = std::fs::File::create(ro.join("probe")).is_err();
+        if denied {
+            assert!(!is_writable(&ro));
+        }
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
