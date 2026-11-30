@@ -359,64 +359,38 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
         )
     })?;
 
+    let excludes: &[String] = if args.all_files {
+        &[]
+    } else {
+        &schema.show_exclude
+    };
+
     if args.files {
-        for (added, deleted, path) in git.numstat(&base, &end)? {
-            if !args.all_files && crate::util::excluded(&path, &schema.show_exclude) {
-                continue;
-            }
+        for (added, deleted, path) in git.numstat(&base, &end, excludes)? {
             println!("{added}\t{deleted}\t{path}");
         }
         return Ok(());
     }
 
-    let diff = git.diff(&base, &end, args.stat)?;
-    if args.all_files || schema.show_exclude.is_empty() || args.stat {
-        if diff.trim().is_empty() {
+    let diff = git.diff(&base, &end, args.stat, excludes)?;
+    if diff.trim().is_empty() {
+        if excludes.is_empty() {
             println!(
                 "(no changes in {}..{} outside {PLANNING_DIR})",
                 git.short(&base),
                 git.short(&end)
             );
         } else {
-            print!("{diff}");
+            println!(
+                "(no changes in {}..{} outside {PLANNING_DIR} and show_exclude)",
+                git.short(&base),
+                git.short(&end)
+            );
         }
-        return Ok(());
-    }
-    let filtered = filter_diff(&diff, &schema.show_exclude);
-    if filtered.trim().is_empty() {
-        println!(
-            "(no changes in {}..{} outside {PLANNING_DIR} and show_exclude)",
-            git.short(&base),
-            git.short(&end)
-        );
     } else {
-        print!("{filtered}");
+        print!("{diff}");
     }
     Ok(())
-}
-
-/// Drop whole `diff --git` blocks whose path matches an exclude pattern.
-fn filter_diff(diff: &str, excludes: &[String]) -> String {
-    let mut out = String::new();
-    let mut first = true;
-    for block in diff.split("\ndiff --git ") {
-        let block = block.strip_prefix("diff --git ").unwrap_or(block);
-        let path = block
-            .strip_prefix("a/")
-            .and_then(|rest| rest.split(' ').next())
-            .unwrap_or("");
-        if crate::util::excluded(path, excludes) {
-            continue;
-        }
-        out.push_str(if first {
-            "diff --git "
-        } else {
-            "\ndiff --git "
-        });
-        first = false;
-        out.push_str(block);
-    }
-    out
 }
 
 pub fn run_commits(cwd: &Path, task: &str) -> Result<()> {
@@ -680,18 +654,4 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
         println!("note: {n}");
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn diff_filter_drops_noise() {
-        let diff =
-            "diff --git a/Cargo.lock b/Cargo.lock\n+1\ndiff --git a/src/x.rs b/src/x.rs\n+2\n";
-        let f = filter_diff(diff, &["Cargo.lock".into()]);
-        assert!(!f.contains("Cargo.lock"));
-        assert!(f.contains("src/x.rs"));
-    }
 }

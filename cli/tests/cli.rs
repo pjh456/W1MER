@@ -338,6 +338,33 @@ fn show_files_hides_lockfiles_and_lines_slices_a_file() {
 }
 
 #[test]
+fn show_exclude_matches_paths_with_spaces() {
+    let f = Fixture::new();
+    f.schema_append("show_exclude: [\"my data.lock\"]\n");
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    full_batch(&f, "01", "main");
+    f.write("src/ok.rs", "ok\n");
+    f.write("my data.lock", "noise\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: add"]);
+    f.ok(&["batch-end", "01"]);
+
+    let files = f.ok(&["show", "01", "--files"]);
+    assert!(files.contains("src/ok.rs"));
+    assert!(!files.contains("my data.lock"), "{files}");
+
+    let diff = f.ok(&["show", "01"]);
+    assert!(diff.contains("+ok"));
+    assert!(!diff.contains("noise"), "{diff}");
+
+    let stat = f.ok(&["show", "01", "--stat"]);
+    assert!(!stat.contains("my data.lock"), "{stat}");
+
+    let all = f.ok(&["show", "01", "--all-files"]);
+    assert!(all.contains("my data.lock"), "{all}");
+}
+
+#[test]
 fn archive_keeps_ids_monotonic() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "一"]);

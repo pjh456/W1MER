@@ -131,39 +131,23 @@ pub fn write_atomic(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-/// Simple `*` / `?` glob over a path or file name. `**` is treated as `*`.
-pub fn glob_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let (mut star, mut mark) = (None, 0usize);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            pi += 1;
-            mark = ti;
-        } else if let Some(sp) = star {
-            pi = sp + 1;
-            mark += 1;
-            ti = mark;
-        } else {
-            return false;
+/// Git pathspecs that hide `patterns` at any depth (and at the repo root).
+///
+/// Doing the filtering in `git diff` itself keeps paths with spaces/quotes
+/// correct without parsing diff headers by hand.
+pub fn exclude_pathspecs(patterns: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(patterns.len() * 2);
+    for pattern in patterns {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            continue;
+        }
+        out.push(format!(":(exclude,glob){pattern}"));
+        if !pattern.starts_with("**/") {
+            out.push(format!(":(exclude,glob)**/{pattern}"));
         }
     }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-/// Whether a changed file is excluded from `show` output by schema patterns.
-pub fn excluded(path: &str, patterns: &[String]) -> bool {
-    patterns.iter().any(|pat| {
-        glob_match(pat, path) || glob_match(pat, path.rsplit('/').next().unwrap_or(path))
-    })
+    out
 }
 
 #[cfg(test)]
@@ -201,13 +185,11 @@ mod tests {
     }
 
     #[test]
-    fn globs() {
-        assert!(glob_match("*.lock", "Cargo.lock"));
-        assert!(glob_match(
-            "benchmark_baseline.json",
-            "benchmark_baseline.json"
-        ));
-        assert!(!glob_match("*.lock", "Cargo.toml"));
+    fn exclude_pathspecs_cover_root_and_nested() {
+        let specs = exclude_pathspecs(&["Cargo.lock".into(), "*.lock".into()]);
+        assert!(specs.contains(&":(exclude,glob)Cargo.lock".to_string()));
+        assert!(specs.contains(&":(exclude,glob)**/Cargo.lock".to_string()));
+        assert!(specs.contains(&":(exclude,glob)**/*.lock".to_string()));
     }
 }
 

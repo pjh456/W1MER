@@ -16,16 +16,12 @@ impl<'a> Git<'a> {
         Git { cwd }
     }
 
-    fn output(&self, args: &[&str]) -> Result<std::process::Output> {
-        Command::new("git")
+    pub fn run(&self, args: &[&str]) -> Result<String> {
+        let out = Command::new("git")
             .args(args)
             .current_dir(self.cwd)
             .output()
-            .context("cannot run git (is it on PATH?)")
-    }
-
-    pub fn run(&self, args: &[&str]) -> Result<String> {
-        let out = self.output(args)?;
+            .context("cannot run git (is it on PATH?)")?;
         if !out.status.success() {
             bail!(
                 "git {} failed: {}",
@@ -34,6 +30,11 @@ impl<'a> Git<'a> {
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    fn run_owned(&self, args: &[String]) -> Result<String> {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run(&refs)
     }
 
     pub fn head(&self) -> Result<String> {
@@ -54,23 +55,36 @@ impl<'a> Git<'a> {
             .collect())
     }
 
-    pub fn diff(&self, base: &str, end: &str, stat: bool) -> Result<String> {
-        let range = format!("{base}..{end}");
-        let mut args = vec!["diff"];
+    pub fn diff(&self, base: &str, end: &str, stat: bool, excludes: &[String]) -> Result<String> {
+        let mut args: Vec<String> = vec!["diff".into()];
         if stat {
-            args.push("--stat");
+            args.push("--stat".into());
         }
-        args.push(&range);
-        args.push("--");
-        args.push(".");
-        args.push(":(exclude).w1mer");
-        self.run(&args)
+        args.push(format!("{base}..{end}"));
+        args.push("--".into());
+        args.push(".".into());
+        args.push(":(exclude).w1mer".into());
+        args.extend(crate::util::exclude_pathspecs(excludes));
+        self.run_owned(&args)
     }
 
     /// `(added, deleted, path)` per changed file.
-    pub fn numstat(&self, base: &str, end: &str) -> Result<Vec<(String, String, String)>> {
-        let range = format!("{base}..{end}");
-        let text = self.run(&["diff", "--numstat", &range, "--", ".", ":(exclude).w1mer"])?;
+    pub fn numstat(
+        &self,
+        base: &str,
+        end: &str,
+        excludes: &[String],
+    ) -> Result<Vec<(String, String, String)>> {
+        let mut args: Vec<String> = vec![
+            "diff".into(),
+            "--numstat".into(),
+            format!("{base}..{end}"),
+            "--".into(),
+            ".".into(),
+            ":(exclude).w1mer".into(),
+        ];
+        args.extend(crate::util::exclude_pathspecs(excludes));
+        let text = self.run_owned(&args)?;
         let mut out = Vec::new();
         for line in text.lines() {
             let mut it = line.splitn(3, '\t');
