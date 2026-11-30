@@ -221,6 +221,29 @@ fn next_computes_the_three_role_table() {
 }
 
 #[test]
+fn next_json_sub_fixer_targets_the_reviewed_task() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "第一"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "第二"]);
+    full_batch(&f, "01", "main");
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+
+    // The review found issues, and an unrelated task outranks the issue row.
+    f.ok(&["set", "task", "01", "--state", "issue"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "第三"]);
+    f.ok(&["defer", "03"]);
+
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["mode"], "sub");
+    assert_eq!(json["target"], "01");
+    assert_eq!(json["implementer"], serde_json::Value::Null);
+    assert_eq!(json["fixer"]["task"], "01", "{json}");
+}
+
+#[test]
 fn next_skips_epics_with_open_children() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "史诗"]);

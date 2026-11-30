@@ -77,9 +77,9 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
 
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
-    let result = state::start_task(&mut st, args.task, args.kind, &head, true);
+    // The gate runs inside start_task and may refuse; only persist on success.
+    state::start_task(&mut st, args.task, args.kind, &head, true)?;
     state::save_locked(cwd, &mut st)?;
-    result?;
     println!(
         "batch-start {}  base={}  type={}",
         args.task,
@@ -502,6 +502,14 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
         .filter(|(_, e)| e.end.is_some())
         .max_by(|a, b| a.1.ended.cmp(&b.1.ended))
         .map(|(id, e)| (id.clone(), e.kind));
+    // The fixer repairs `prev` (the task whose review found issues), never the
+    // top-priority open row: `pick` can be an unrelated task with a higher defer.
+    let prev_row = prev.as_ref().and_then(|(id, _)| {
+        let text = std::fs::read_to_string(cmd_roadmap_path(cwd)).unwrap_or_default();
+        crate::roadmap::all_rows(&text)
+            .into_iter()
+            .find(|r| &r.id == id)
+    });
 
     let pick = crate::cmd::roadmap_cmds::top_pick(cwd, schema)?;
     let next_pick = crate::cmd::roadmap_cmds::nth_open(cwd, schema, 1)?;
@@ -619,7 +627,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
         "target": if mode == "sub" { prev.as_ref().map(|(id, _)| id.clone()) } else { pick.as_ref().map(|r| r.id.clone()) },
         "reviewer": reviewer,
         "implementer": if mode == "sub" { serde_json::Value::Null } else { slot(&pick) },
-        "fixer": if mode == "sub" { slot(&pick) } else { serde_json::Value::Null },
+        "fixer": if mode == "sub" { slot(&prev_row) } else { serde_json::Value::Null },
         "explorer": slot(&next_pick),
         "notes": notes,
     });
