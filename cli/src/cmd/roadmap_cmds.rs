@@ -179,31 +179,57 @@ pub fn print_tasks(cwd: &Path, schema: &Schema, shown: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Top open task in pick order (the `*` row), if any.
-pub fn top_pick(cwd: &Path, schema: &Schema) -> Result<Option<crate::roadmap::TaskRow>> {
+/// Open task rows that are leaves (no open descendants).
+///
+/// An epic row with open children must not be dispatched to an implementer:
+/// the children are the actual units of work. `next` picks from this list;
+/// `list` still shows every row so the epic stays visible.
+pub fn open_leaves(cwd: &Path, schema: &Schema) -> Result<Vec<crate::roadmap::TaskRow>> {
     let road = roadmap_path(cwd);
     if !road.exists() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let text = std::fs::read_to_string(&road)?;
-    Ok(
-        crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections)
-            .into_iter()
-            .find(|r| r.is_open()),
-    )
+    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections);
+    let open_ids: Vec<String> = rows
+        .iter()
+        .filter(|r| r.is_open())
+        .map(|r| r.id.clone())
+        .collect();
+    Ok(rows
+        .into_iter()
+        .filter(|r| r.is_open())
+        .filter(|r| {
+            let prefix = format!("{}.", r.id);
+            !open_ids.iter().any(|id| id.starts_with(&prefix))
+        })
+        .collect())
 }
 
-/// The `n`-th open task in pick order, skipping the first.
+/// Top schedulable task (open leaf), if any.
+pub fn top_pick(cwd: &Path, schema: &Schema) -> Result<Option<crate::roadmap::TaskRow>> {
+    Ok(open_leaves(cwd, schema)?.into_iter().next())
+}
+
+/// The `n`-th schedulable task (open leaf), skipping the first.
 pub fn nth_open(cwd: &Path, schema: &Schema, n: usize) -> Result<Option<crate::roadmap::TaskRow>> {
+    Ok(open_leaves(cwd, schema)?.into_iter().nth(n))
+}
+
+/// Open epic rows (they have open descendants) that the scheduler skipped.
+pub fn open_epics(cwd: &Path, schema: &Schema) -> Result<Vec<String>> {
     let road = roadmap_path(cwd);
-    if !road.exists() {
-        return Ok(None);
-    }
-    let text = std::fs::read_to_string(&road)?;
-    Ok(
-        crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections)
-            .into_iter()
-            .filter(|r| r.is_open())
-            .nth(n),
-    )
+    let Ok(text) = std::fs::read_to_string(road) else {
+        return Ok(Vec::new());
+    };
+    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections);
+    let open: Vec<&crate::roadmap::TaskRow> = rows.iter().filter(|r| r.is_open()).collect();
+    Ok(open
+        .iter()
+        .filter(|r| {
+            let prefix = format!("{}.", r.id);
+            open.iter().any(|o| o.id.starts_with(&prefix))
+        })
+        .map(|r| r.id.clone())
+        .collect())
 }

@@ -44,7 +44,7 @@ pub fn collect_files(cwd: &Path, tdef: &TypeDef) -> Result<BTreeMap<String, Path
     walk(&dir, tdef.recursive, &mut paths)?;
     let mut out = BTreeMap::new();
     for p in paths {
-        let (meta, _) = frontmatter::read(&p)?;
+        let meta = frontmatter::read_meta(&p)?;
         if let Some(id) = frontmatter::get(&meta, "id") {
             out.insert(id.to_string(), p);
         }
@@ -110,13 +110,16 @@ pub fn preorder_sort(ids: Vec<String>, domains: &[String]) -> Vec<String> {
     // Mirrors the Python key `(prefix, numbers, id)`, with perf domains ranked
     // first in their declared semantic order. `R_B048` therefore sorts after
     // every `R_<digits>` id, exactly as before.
+    static NUM_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static PERF_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let num_re = NUM_RE.get_or_init(|| regex::Regex::new(r"\d+").unwrap());
+    let perf_re = PERF_RE.get_or_init(|| regex::Regex::new(r"^PERF_(\w+)_(\d+)$").unwrap());
+
     let mut keyed: Vec<(u8, usize, String, Vec<u64>, String)> = ids
         .into_iter()
         .map(|id| {
             if !domains.is_empty() {
-                static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-                let re = RE.get_or_init(|| regex::Regex::new(r"^PERF_(\w+)_(\d+)$").unwrap());
-                if let Some(c) = re.captures(&id) {
+                if let Some(c) = perf_re.captures(&id) {
                     let dom = &c[1];
                     let seq: u64 = c[2].parse().unwrap_or(0);
                     let idx = domains
@@ -131,8 +134,7 @@ pub fn preorder_sort(ids: Vec<String>, domains: &[String]) -> Vec<String> {
                 .next()
                 .unwrap_or("")
                 .to_string();
-            let nums: Vec<u64> = regex::Regex::new(r"\d+")
-                .unwrap()
+            let nums: Vec<u64> = num_re
                 .find_iter(&id)
                 .filter_map(|m| m.as_str().parse().ok())
                 .collect();
@@ -469,7 +471,7 @@ pub fn run_build(cwd: &Path, schema: &Schema) -> Result<()> {
         };
         let mut rows = Vec::new();
         for id in &ids {
-            let (meta, _) = frontmatter::read(&files[id])?;
+            let meta = frontmatter::read_meta(&files[id])?;
             let vals: Vec<String> = cols
                 .iter()
                 .map(|c| {
@@ -703,7 +705,7 @@ pub fn run_list(cwd: &Path, schema: &Schema, kind: Option<&str>, shown: &[&str])
         }
         println!("\n[{name}]");
         for id in preorder_sort(files.keys().cloned().collect(), &tdef.domains) {
-            let (meta, _) = frontmatter::read(&files[&id])?;
+            let meta = frontmatter::read_meta(&files[&id])?;
             println!(
                 "  {:<8} {:<14} {}",
                 id,

@@ -221,6 +221,19 @@ fn next_computes_the_three_role_table() {
 }
 
 #[test]
+fn next_skips_epics_with_open_children() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "史诗"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子任务一"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "子任务二"]);
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
+    assert_eq!(json["implementer"]["task"], "01.1", "{json}");
+    assert_eq!(json["explorer"]["task"], "01.2");
+    let text = f.ok(&["next"]);
+    assert!(text.contains("epic row"), "{text}");
+}
+
+#[test]
 fn open_batch_is_resumed_not_rescheduled() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);

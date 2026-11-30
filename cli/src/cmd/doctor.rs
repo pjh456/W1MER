@@ -87,7 +87,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool) -> Result<i32
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
-            let (meta, _) = frontmatter::read(p)?;
+            let meta = frontmatter::read_meta(p)?;
             match frontmatter::get(&meta, "id") {
                 Some(id) => {
                     if id.contains('{') {

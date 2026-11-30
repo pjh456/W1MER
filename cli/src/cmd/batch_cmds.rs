@@ -495,11 +495,13 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
 
     // Dirty tree is the number one cause of a batch that silently starts from
     // the wrong base commit.
-    if let Some(files) = dirty_blocker(&Git::new(cwd))? {
-        notes.push(format!(
+    match dirty_blocker(&Git::new(cwd)) {
+        Ok(Some(files)) => notes.push(format!(
             "working tree has {} uncommitted path(s); batch-start will refuse without --allow-dirty",
             files.len()
-        ));
+        )),
+        Ok(None) => {}
+        Err(_) => notes.push("not a git repository: batch commands need `git init` first".into()),
     }
     let issues: Vec<String> = {
         let text = std::fs::read_to_string(cmd_roadmap_path(cwd)).unwrap_or_default();
@@ -509,6 +511,14 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
             .map(|r| r.id)
             .collect()
     };
+    let epics = crate::cmd::roadmap_cmds::open_epics(cwd, schema)?;
+    if !epics.is_empty() {
+        notes.push(format!(
+            "{} open epic row(s) with open children were skipped by the scheduler: {}",
+            epics.len(),
+            epics.join(", ")
+        ));
+    }
     if !issues.is_empty() {
         notes.push(format!(
             "{} task(s) in `issue` state: {}",
