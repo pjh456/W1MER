@@ -207,8 +207,8 @@ w1mer install [--host opencode|claude-code|codex|all] [--link] [--bin-dir <dir>]
 
 The CLI is a self-contained Rust binary: the templates and host agent
 definitions above are compiled in, so `init` and `install` need no skill
-directory and no Python. `w1mer/scripts/w1mer.py` is kept as a reference
-implementation and fallback.
+directory and no Python. `w1mer/scripts/w1mer.py` is frozen as the historical
+reference and parity harness; it is not a feature-complete fallback.
 
 **Skill/binary drift**: the skill text and the binary are distributed
 separately. This skill targets `w1mer >= 0.3.0`; bump this number in the same

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""w1mer — metadata-driven archive CLI.
+"""w1mer — metadata-driven archive CLI (frozen reference implementation).
 
-Single-file, stdlib-only. Operates the .w1mer/ planning archive defined by
+The shipped CLI is the Rust binary in `cli/`. This single-file stdlib-only
+script is kept for historical comparison and as the black-box parity harness;
+it does not track newer commands (`next`, `gate`, `commits`, `archive`,
+`delta`, `require`, ...).
+
+Operates the .w1mer/ planning archive defined by
 the .w1mer/schema.yaml type registry. Content files are the source of truth;
 INDEX files are build artifacts (single-direction sync).
 

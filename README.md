@@ -53,9 +53,9 @@ e.g. `npx skills add pjh456/w1mer -a opencode -g`, or copy `w1mer/` to
 
 The full surface and the optional schema keys (`gates`, `show_exclude`,
 `frozen_sections`, `min_cli`) are in [`cli/README.md`](cli/README.md). The
-original `w1mer/scripts/w1mer.py` is kept as a reference implementation and
-fallback; the Python test suite doubles as a black-box parity harness against
-the Rust binary (`W1MER_CLI=... python3 -m unittest discover -s tests`).
+original `w1mer/scripts/w1mer.py` is frozen as a reference implementation and
+black-box parity harness — it no longer tracks newer commands; the Rust binary
+is the shipped CLI.
 
 ## Why I built my own wheel
 

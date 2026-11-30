@@ -98,7 +98,8 @@ Verified against a real 985-row roadmap / 358-entry ledger: `list`, `status`,
 - Row writes are atomic and serialized with a cross-platform file lock, so the
   three parallel agents cannot lose each other's rows.
 
-The Python script is kept as a reference implementation and fallback.
+The Python script is frozen as a historical reference and parity harness; it
+does not track newer commands. Use the Rust binary.
 
 ## Development
 

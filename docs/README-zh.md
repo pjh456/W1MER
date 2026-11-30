@@ -43,8 +43,8 @@ skill 文本本身仍要装进宿主的 skill 目录——例如
 
 完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
 `min_cli`）见 [`cli/README.md`](../cli/README.md)。原
-`w1mer/scripts/w1mer.py` 保留为参考实现与回退方案，原 Python 测试套件同时
-作为 Rust 二进制的黑盒对拍套件（设置 `W1MER_CLI` 即可）。
+`w1mer/scripts/w1mer.py` 已冻结为历史参考与黑盒对拍工具，不再跟进新命令；
+正式 CLI 是 Rust 二进制。
 
 ## 为什么我自己造轮子？
 
