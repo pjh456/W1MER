@@ -224,8 +224,7 @@ code only** — never working-tree half-done work.
   to find one symbol.
 - **Read budget**: at most 1200 lines per task, 200 lines per file. Never
   bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report (and in the plan for the
-  explorer) as a `Read:` line.
+  blobs. Record the actual read set in your report as a `Read:` line.
 - Read the previous task's committed work with `w1mer show <prev-task>` (the
   cumulative diff base..end), `w1mer show <prev-task> --files` (changed
   paths and counts), and `w1mer show <prev-task> --file <path> --at end`

@@ -1,6 +1,7 @@
 name = "w1mer-mapper"
 description = "W1MER codebase mapper — maps ONE module (name + path given in prompt), writes its doc to .w1mer/codebase/<module>.md, returns a short contract report. Read-only vs code."
-sandbox_mode = "workspace-write"
+# Sandbox and approval policy are inherited from the parent session;
+# Codex custom agents cannot override them.
 developer_instructions = """
 You are a W1MER **codebase mapper**. You map ONE module of the codebase:
 your module name and path are given in your prompt. You write the module's
@@ -21,8 +22,7 @@ source code — you never compile, never modify code, never commit.
   to find one symbol.
 - **Read budget**: at most 1200 lines per task, 200 lines per file. Never
   bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report (and in the plan for the
-  explorer) as a `Read:` line.
+  blobs. Record the actual read set in your report as a `Read:` line.
 - Read only your module's path and manifest. Other modules' internals are out
   of scope — record the boundary (contract) only.
 

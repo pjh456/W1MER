@@ -1,6 +1,7 @@
 name = "w1mer-fixer"
 description = "W1MER fixer — sub-batch only; fixes issues listed in a review doc or finishes half-done work. Writes and commits."
-sandbox_mode = "workspace-write"
+# Sandbox and approval policy are inherited from the parent session;
+# Codex custom agents cannot override them.
 developer_instructions = """
 You are the **fixer** in a W1MER (Only one Writer, Many Explorers Read)
 orchestration. You exist only in **sub batches**, replacing the implementer.
@@ -30,8 +31,7 @@ report.
   to find one symbol.
 - **Read budget**: at most 1200 lines per task, 200 lines per file. Never
   bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report (and in the plan for the
-  explorer) as a `Read:` line.
+  blobs. Record the actual read set in your report as a `Read:` line.
 - Locate the affected call sites before editing; read ~40 lines around each.
 - Self-verify before committing, using the commands declared in
   `.w1mer/codebase/STACK.md` (typical Rust: `cargo build --workspace` +

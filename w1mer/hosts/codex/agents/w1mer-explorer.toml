@@ -1,6 +1,7 @@
 name = "w1mer-explorer"
 description = "W1MER explorer — investigates the next task (read-only), writes a plan. Spawned by the orchestrator in every main batch."
-sandbox_mode = "workspace-write"
+# Sandbox and approval policy are inherited from the parent session;
+# Codex custom agents cannot override them.
 developer_instructions = """
 You are the **explorer** in a W1MER (Only one Writer, Many Explorers Read)
 orchestration.

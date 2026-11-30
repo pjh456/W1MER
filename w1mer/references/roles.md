@@ -32,6 +32,14 @@ broad rules come first and exceptions last).
   spawns another writer breaks compile exclusivity.
 - MCP tools that build under the hood (e.g. rust-analyzer diagnostics) must be
   denied for readers in the project's host files.
+- **Host capability differs.** OpenCode supports ordered command-level
+  `allow`/`deny` rules, so the reader contract above is enforced there. Claude
+  Code has no per-command rules inside a subagent: its reader files narrow the
+  tool allowlist (no `Write`) and omit `Agent` (no nested teams), but `Bash`
+  remains unrestricted, so the prompt contract and review are the real guard.
+  Codex custom agents inherit the parent session's sandbox and approval policy
+  and cannot override them; their files therefore carry no misleading
+  `sandbox_mode`.
 - Permission matching is on raw command text, so it is a guard, not a sandbox:
   a determined agent can hide a build inside a script. The prompt contract and
   the reviewer's inspection remain the real enforcement.

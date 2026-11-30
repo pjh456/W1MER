@@ -218,8 +218,7 @@ source code — you never compile, never modify code, never commit.
   to find one symbol.
 - **Read budget**: at most 1200 lines per task, 200 lines per file. Never
   bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report (and in the plan for the
-  explorer) as a `Read:` line.
+  blobs. Record the actual read set in your report as a `Read:` line.
 - Read only your module's path and manifest. Other modules' internals are out
   of scope — record the boundary (contract) only.
 

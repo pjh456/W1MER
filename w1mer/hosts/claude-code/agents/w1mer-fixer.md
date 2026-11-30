@@ -32,8 +32,7 @@ report.
   to find one symbol.
 - **Read budget**: at most 1200 lines per task, 200 lines per file. Never
   bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report (and in the plan for the
-  explorer) as a `Read:` line.
+  blobs. Record the actual read set in your report as a `Read:` line.
 - Locate the affected call sites before editing; read ~40 lines around each.
 - Self-verify before committing, using the commands declared in
   `.w1mer/codebase/STACK.md` (typical Rust: `cargo build --workspace` +

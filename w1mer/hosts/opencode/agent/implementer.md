@@ -101,8 +101,7 @@ agent compiles or writes code while you work.
   to find one symbol.
 - **Read budget**: at most 1200 lines per task, 200 lines per file. Never
   bulk-read module docs, test corpora, generated files, lockfiles or benchmark
-  blobs. Record the actual read set in your report (and in the plan for the
-  explorer) as a `Read:` line.
+  blobs. Record the actual read set in your report as a `Read:` line.
 - Locate before editing: find the definition/callers, read ~40 lines around
   them, then change. Cross a module boundary only through its interface (the
   module doc's *Contracts* section).
