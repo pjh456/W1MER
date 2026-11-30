@@ -193,7 +193,7 @@ mod tests {
     }
 }
 
-/// Numeric dotted-version comparison: `0.2.0` vs `0.10.1`.
+/// Numeric dotted-version comparison: `0.2.1` vs `0.10.1`.
 pub fn version_ge(current: &str, minimum: &str) -> bool {
     fn parts(v: &str) -> Vec<u64> {
         v.trim_start_matches('v')

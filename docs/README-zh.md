@@ -33,13 +33,13 @@ w1mer batch-start 05            # 记录批次边界、校验角色完整性、�
 w1mer show 05 --files           # 已提交改动摘要（默认隐藏 lockfile 等噪音）
 w1mer doctor                    # 档案 / 安装 / 路线图健康检查
 w1mer archive                   # 把已关闭条目搬出热文件
-w1mer require --min 0.2.0       # 拦住过期二进制
+w1mer require --min 0.2.1       # 拦住过期二进制
 ```
 
 skill 文本本身仍要装进宿主的 skill 目录——例如
 `npx skills add pjh456/w1mer -a opencode -g`，或把 `w1mer/` 复制到
 `~/.agents/skills/w1mer/`。CLI 与 skill 一起发版：会话开始时跑
-`w1mer require --min 0.2.0`（本 skill 对应的版本）。
+`w1mer require --min 0.2.1`（本 skill 对应的版本）。
 
 完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
 `min_cli`）见 [`cli/README.md`](../cli/README.md)。原

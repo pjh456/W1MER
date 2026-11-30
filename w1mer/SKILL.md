@@ -209,9 +209,9 @@ directory and no Python. `w1mer/scripts/w1mer.py` is kept as a reference
 implementation and fallback.
 
 **Skill/binary drift**: the skill text and the binary are distributed
-separately. This skill targets `w1mer >= 0.2.0`; bump this number in the same
+separately. This skill targets `w1mer >= 0.2.1`; bump this number in the same
 commit that bumps `cli/Cargo.toml`. At session start run
-`w1mer require --min 0.2.0`; an `unknown command` error or a failing `require`
+`w1mer require --min 0.2.1`; an `unknown command` error or a failing `require`
 means the installed binary is stale and must be upgraded before any
 orchestration work.
 
