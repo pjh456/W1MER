@@ -129,21 +129,15 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<
     Ok(())
 }
 
-/// Append a compact block and keep only the newest five; older notes have
-/// already been folded into the stable doc and would otherwise grow forever.
+/// Append a compact block. Blocks are preserved until a mapper or maintainer
+/// folds them into the module prose; silently dropping history here would lose
+/// architecture notes that `sync --apply` never merged.
 fn append_compact(text: &str, date: &str, block: &[String]) -> String {
-    let mut out = format!(
+    format!(
         "{}\n\n## Compact {date}\n\n{}\n",
         text.trim_end(),
         block.join("\n")
-    );
-    let heads: Vec<usize> = out.match_indices("\n## Compact ").map(|(i, _)| i).collect();
-    if heads.len() > 5 {
-        let first = heads[0];
-        let keep = heads[heads.len() - 5];
-        out = format!("{}\n\n{}", out[..first].trim_end(), &out[keep + 1..]);
-    }
-    out
+    )
 }
 
 /// Refresh the `last_sync` cell for the modules just compacted.
@@ -380,13 +374,13 @@ mod tests {
     }
 
     #[test]
-    fn append_compact_keeps_the_newest_five_blocks() {
+    fn append_compact_preserves_all_blocks() {
         let mut text = String::from("# module\n");
-        for i in 0..6 {
+        for i in 0..8 {
             text = append_compact(&text, "2026-01-01", &[format!("- old {i}")]);
         }
-        assert_eq!(text.matches("## Compact ").count(), 5);
-        assert!(!text.contains("- old 0"));
-        assert!(text.contains("- old 5"));
+        assert_eq!(text.matches("## Compact ").count(), 8);
+        assert!(text.contains("- old 0"));
+        assert!(text.contains("- old 7"));
     }
 }
