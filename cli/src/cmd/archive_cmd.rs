@@ -35,7 +35,9 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
     // Hold the lock across the whole read-modify-write: a concurrent
     // `new task` / `set task` must not be overwritten by the archive rewrite.
     let _guard = state::lock(cwd)?;
-    let text = std::fs::read_to_string(&road)?;
+    // Normalize here too: the rewrite below is line-oriented, and Windows
+    // roadmaps otherwise leave stray `\r` in the kept text.
+    let text = std::fs::read_to_string(&road)?.replace("\r\n", "\n");
     let rows = crate::roadmap::all_rows(&text);
     let task = schema.types.get("task");
     let open_states = task.map(|t| t.open_states.as_slice()).unwrap_or(&[]);
@@ -63,8 +65,8 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
     let mut kept: Vec<String> = Vec::new();
     let mut section = String::new();
     for line in text.split('\n') {
-        if let Some(c) = marker_re().captures(line) {
-            section = c[1].to_string();
+        if let Some(name) = crate::roadmap::section_marker(line) {
+            section = name.to_string();
         }
         if let Some((id, _, _)) = crate::roadmap::parse_row(line) {
             if archivable.contains(&id) {
@@ -153,11 +155,6 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
 }
 
 /// Insert rows into an existing section table, or append a new section block.
-fn marker_re() -> &'static regex::Regex {
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"<!-- w1mer:task:([A-Za-z0-9_]+) -->").unwrap())
-}
-
 fn append_rows(text: &str, section: &str, rows: &[String]) -> String {
     let heading = format!("## {section}");
     if let Some(start) = text.find(&heading) {

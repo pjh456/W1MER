@@ -63,6 +63,14 @@ fn marker_re() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"<!-- w1mer:task:([A-Za-z0-9_]+) -->").unwrap())
 }
 
+/// Section name from a `<!-- w1mer:task:<name> -->` line.
+pub fn section_marker(line: &str) -> Option<&str> {
+    marker_re()
+        .captures(line)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
+}
+
 /// Normalize CRLF input so the line-oriented parser (anchored `$`, byte
 /// offsets) behaves the same on Windows-authored roadmaps.
 fn lf(text: &str) -> std::borrow::Cow<'_, str> {
@@ -553,6 +561,13 @@ mod tests {
         let (t, _) = re_rank(&t);
         let ids: Vec<String> = all_rows(&t).into_iter().map(|r| r.id).collect();
         assert_eq!(ids, vec!["02", "01"]);
+    }
+
+    #[test]
+    fn section_marker_extracts_the_name() {
+        assert_eq!(section_marker("<!-- w1mer:task:perf -->"), Some("perf"));
+        assert_eq!(section_marker("<!-- w1mer:task:perf -->\r"), Some("perf"));
+        assert_eq!(section_marker("| 01 | a | — | todo | 0 | |"), None);
     }
 
     #[test]

@@ -602,6 +602,23 @@ fn archive_keeps_ids_monotonic() {
 }
 
 #[test]
+fn archive_handles_a_crlf_roadmap() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "一"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "二"]);
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    let crlf = f.read(".w1mer/ROADMAP.md").replace('\n', "\r\n");
+    std::fs::write(f.path().join(".w1mer/ROADMAP.md"), crlf).unwrap();
+
+    f.ok(&["archive", "--keep-recent", "0"]);
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(!road.contains('\r'), "{road:?}");
+    assert!(!road.contains("| 01 |"), "{road}");
+    assert!(road.contains("| 02 |"), "{road}");
+    assert!(f.read(".w1mer/ROADMAP_ARCHIVE.md").contains("| 01 |"));
+}
+
+#[test]
 fn set_task_closes_finished_ancestors() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
