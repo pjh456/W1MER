@@ -92,7 +92,7 @@ impl Fixture {
 fn full_batch(f: &Fixture, task: &str, kind: &str) {
     f.ok(&["batch-start", task, "--type", kind]);
     let roles: &[&str] = if kind == "sub" {
-        &["reviewer", "fixer"]
+        &["fixer"]
     } else {
         &["reviewer", "implementer", "explorer"]
     };
@@ -144,6 +144,20 @@ fn fixer_can_deliver_a_main_batch() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("delivered by fixer"));
     let status = f.ok(&["status"]);
     assert!(status.contains("delivered_by: fixer"));
+}
+
+#[test]
+fn sub_batch_requires_a_fixer_only() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01.1", "--type", "sub"]);
+    // The reviewer of the parent main batch is not a member of the repair round.
+    let err = f.fail(&["role-join", "01.1", "reviewer"]);
+    assert!(err.contains("not expected"), "{err}");
+    full_batch(&f, "01.1", "sub");
+    f.ok(&["batch-end", "01.1"]);
+    let status = f.ok(&["status"]);
+    assert!(status.contains("COMPLETE"), "{status}");
 }
 
 #[test]

@@ -41,10 +41,13 @@ impl BatchType {
     }
 
     /// Expected roles for the completeness gate.
+    ///
+    /// A sub batch is a single-fixer repair round; the next main-batch reviewer
+    /// re-reviews the fix, so a sub batch must not require a reviewer of its own.
     pub fn expected_roles(self) -> &'static [&'static str] {
         match self {
             BatchType::Main => &["reviewer", "implementer", "explorer"],
-            BatchType::Sub => &["reviewer", "fixer"],
+            BatchType::Sub => &["fixer"],
         }
     }
 }
@@ -338,5 +341,10 @@ mod tests {
                 .joined = true;
         }
         assert!(st.tasks["01"].missing_roles().is_empty());
+    }
+
+    #[test]
+    fn sub_batch_only_expects_a_fixer() {
+        assert_eq!(BatchType::Sub.expected_roles(), ["fixer"]);
     }
 }
