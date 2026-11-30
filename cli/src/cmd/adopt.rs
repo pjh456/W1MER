@@ -113,7 +113,9 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
         }
         // ROADMAP Doc cells use `/`; normalize Windows separators before the
         // reference check or a referenced legacy doc gets moved by mistake.
-        let rel_w1mer = src
+        // Use the canonical source path: `root` is canonicalized, and a raw
+        // `cwd.join(path)` can differ in case/prefix on Windows.
+        let rel_w1mer = src_canon
             .strip_prefix(&root)
             .unwrap_or(src)
             .to_string_lossy()
