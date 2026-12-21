@@ -1259,7 +1259,7 @@ fn install_registers_mcp_and_preserves_existing_configs() {
     std::fs::create_dir_all(home.path().join(".config/opencode")).unwrap();
     std::fs::write(
         home.path().join(".config/opencode/opencode.json"),
-        r#"{"theme":"x","mcp":{"other":{"type":"local","command":["other"]}}}"#,
+        r#"{"theme":"x","mcp":{"other":{"type":"local","command":["other"]},"w1mer":{"type":"local","command":["w1mer","mcp"]}}}"#,
     )
     .unwrap();
     std::fs::create_dir_all(home.path().join(".codex")).unwrap();
@@ -1309,16 +1309,20 @@ fn install_registers_mcp_and_preserves_existing_configs() {
     .unwrap();
     assert_eq!(oc["theme"], "x");
     assert_eq!(oc["mcp"]["other"]["command"], serde_json::json!(["other"]));
-    assert_eq!(
-        oc["mcp"]["w1mer"]["command"],
-        serde_json::json!(["w1mer", "mcp"])
-    );
-    assert_eq!(oc["mcp"]["w1mer"]["type"], "local");
+    // The stale flat-layout entry migrates out of the mcp top level.
+    assert!(oc["mcp"].get("w1mer").is_none());
+    let w1mer_cmd = oc["mcp"]["servers"]["w1mer"]["command"].clone();
+    assert_eq!(w1mer_cmd[1], serde_json::json!("mcp"));
+    assert!(w1mer_cmd[0].as_str().unwrap().contains("w1mer"));
+    assert_eq!(oc["mcp"]["servers"]["w1mer"]["type"], "local");
 
     // claude-code: the project .mcp.json keeps its existing server.
     let mc: serde_json::Value = serde_json::from_str(&f.read(".mcp.json")).unwrap();
     assert_eq!(mc["mcpServers"]["existing"]["command"], "x");
-    assert_eq!(mc["mcpServers"]["w1mer"]["command"], "w1mer");
+    assert!(mc["mcpServers"]["w1mer"]["command"]
+        .as_str()
+        .unwrap()
+        .contains("w1mer"));
     assert_eq!(
         mc["mcpServers"]["w1mer"]["args"],
         serde_json::json!(["mcp"])
@@ -1328,10 +1332,8 @@ fn install_registers_mcp_and_preserves_existing_configs() {
     let toml_text = std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap();
     assert!(toml_text.contains("# keep me"), "{toml_text}");
     assert!(toml_text.contains("[model]"), "{toml_text}");
-    assert!(
-        toml_text.contains("[mcp_servers.w1mer]\ncommand = \"w1mer\"\nargs = [\"mcp\"]"),
-        "{toml_text}"
-    );
+    assert!(toml_text.contains("[mcp_servers.w1mer]"), "{toml_text}");
+    assert!(toml_text.contains("args = [\"mcp\"]"), "{toml_text}");
 
     // Idempotent: a second install changes nothing.
     let before = (

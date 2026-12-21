@@ -188,6 +188,14 @@ fn exe_name() -> &'static str {
 // MCP server registration
 // ---------------------------------------------------------------------------
 
+/// Absolute path of the running binary: host PATHs need not include the
+/// install location, and a bare `w1mer` would fail to start the MCP server.
+fn mcp_exe() -> String {
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "w1mer".to_string())
+}
+
 /// The config file each host reads the `w1mer mcp` server from. claude-code
 /// only reads project-scoped MCP config (`.mcp.json` in the project root),
 /// so that one is cwd-based; the other two are user-global.
@@ -214,15 +222,15 @@ fn register_mcp(host: &str, dry_run: bool) -> Result<bool> {
         "opencode" => merge_json_mcp(
             host,
             &path,
-            "mcp",
-            json!({"type": "local", "command": ["w1mer", "mcp"], "enabled": true}),
+            "mcp.servers",
+            json!({"type": "local", "command": [mcp_exe(), "mcp"], "enabled": true}),
             dry_run,
         ),
         "claude-code" => merge_json_mcp(
             host,
             &path,
             "mcpServers",
-            json!({"type": "stdio", "command": "w1mer", "args": ["mcp"]}),
+            json!({"type": "stdio", "command": mcp_exe(), "args": ["mcp"]}),
             dry_run,
         ),
         "codex" => merge_toml_mcp(host, &path, dry_run),
@@ -251,11 +259,22 @@ fn merge_json_mcp(
         },
         Err(_) => json!({}),
     };
-    let mut section_value = root
-        .get(section)
-        .cloned()
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
+    let keys: Vec<&str> = section.split('.').collect();
+    // One-shot migration: earlier builds registered at the first segment
+    // (mcp.w1mer); the entry belongs one level deeper now (mcp.servers.w1mer).
+    if keys.len() > 1 {
+        if let Some(obj) = root.get_mut(keys[0]).and_then(Value::as_object_mut) {
+            obj.remove("w1mer");
+        }
+    }
+    let mut section_value = root.clone();
+    for k in &keys {
+        section_value = section_value
+            .get(*k)
+            .cloned()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+    }
     if section_value.get("w1mer") == Some(&entry) {
         println!(
             "[{host}] mcp: 'w1mer' already registered in {}",
@@ -271,9 +290,15 @@ fn merge_json_mcp(
         .as_object_mut()
         .expect("object")
         .insert("w1mer".to_string(), entry);
-    root.as_object_mut()
-        .expect("object")
-        .insert(section.to_string(), section_value);
+    let mut cursor = &mut root;
+    for k in &keys {
+        cursor = cursor
+            .as_object_mut()
+            .expect("object")
+            .entry((*k).to_string())
+            .or_insert_with(|| json!({}));
+    }
+    *cursor = section_value;
     let text = serde_json::to_string_pretty(&root)? + "\n";
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -288,7 +313,10 @@ fn merge_json_mcp(
 /// in place, every other line is preserved).
 fn merge_toml_mcp(host: &str, path: &Path, dry_run: bool) -> Result<bool> {
     const HEADER: &str = "[mcp_servers.w1mer]";
-    const BODY: [&str; 2] = ["command = \"w1mer\"", "args = [\"mcp\"]"];
+    let body = [
+        format!("command = \"{}\"", mcp_exe()),
+        "args = [\"mcp\"]".to_string(),
+    ];
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.iter().position(|l| l.trim() == HEADER);
@@ -307,7 +335,7 @@ fn merge_toml_mcp(host: &str, path: &Path, dry_run: bool) -> Result<bool> {
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    let wanted: Vec<String> = BODY.iter().map(|s| s.to_string()).collect();
+    let wanted: Vec<String> = body.iter().map(|s| s.to_string()).collect();
     if body_lines == wanted {
         println!(
             "[{host}] mcp: 'w1mer' already registered in {}",
@@ -326,7 +354,7 @@ fn merge_toml_mcp(host: &str, path: &Path, dry_run: bool) -> Result<bool> {
             .map(|l| l.to_string()),
     );
     out.push(HEADER.to_string());
-    out.extend(BODY.iter().map(|s| s.to_string()));
+    out.extend(body.iter().map(|s| s.to_string()));
     out.extend(lines[end..].iter().map(|l| l.to_string()));
     let mut rendered = out.join("\n");
     rendered.push('\n');
