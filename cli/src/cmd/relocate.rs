@@ -2,10 +2,17 @@
 //!
 //! The mapping: `review` docs become `tasks/<task>/review.md`, `detail` and
 //! `bug` docs become `tasks/<task>/plan.md` (numbered slots for further
-//! copies), the domain logs (`perf`, `results`) and every doc without a task
-//! edge land in the `.w1mer/docs/` residual directory. Attribution follows
-//! three sources in order: the task `doc` fields (reverse lookup), the doc's
-//! frontmatter `task`, and `body_ref` mentions by docs that carry a task.
+//! copies), the series the schema's `series:` key marks `residual` and every
+//! doc without a task edge land in the `.w1mer/docs/` residual directory.
+//! Attribution follows three sources in order: the task `doc` fields
+//! (reverse lookup), the doc's frontmatter `task`, and `body_ref` mentions
+//! by docs that carry a task.
+//!
+//! Disposition is one code path: `--plan` and `--apply` both build the same
+//! [`Move`] rows from the same `series:` config and the same attribution,
+//! so a doc cannot land differently between the two modes (a test pins the
+//! invariant). Projects without a `series:` declaration keep the pure
+//! attribution heuristic.
 //!
 //! `--plan` prints the mapping table without touching anything — it is the
 //! construction drawing for parallel movers. `--apply` moves the files,
@@ -22,16 +29,23 @@ use super::build::body_md_tokens;
 use super::series::doc_token_candidates;
 use crate::cmd::sidecar;
 use crate::frontmatter;
-use crate::schema::{Schema, TypeDef};
+use crate::schema::{Schema, SeriesDisposition, TypeDef};
 use crate::tasks;
 use crate::util::PLANNING_DIR;
 
 /// The residual directory for domain logs and ownerless docs.
 pub const RESIDUAL_DIR: &str = "docs";
 
-/// Series types that are domain logs: they aggregate many tasks, so they
-/// never claim a single task slot and always go to the residual directory.
-const RESIDUAL_TYPES: [&str; 2] = ["perf", "results"];
+/// Whether the schema's `series:` config sends this series to the residual
+/// directory. Keys accepted: the type name and its directory, so a project
+/// may declare either spelling (`perf:` or `performance:`). Without a
+/// declaration the attribution heuristic decides.
+fn residual_by_config(schema: &Schema, keys: &[&str]) -> bool {
+    matches!(
+        schema.series_disposition(keys),
+        Some(SeriesDisposition::Residual)
+    )
+}
 
 pub struct RelocateArgs<'a> {
     /// Print the mapping table; change nothing.
@@ -60,9 +74,10 @@ pub struct Move {
     pub task: Option<String>,
     /// `.w1mer/`-relative target path.
     pub target: String,
-    /// `ok`, `residual` (domain log or no task edge), `ambiguous` (multiple
-    /// candidate tasks; skipped at apply unless `--no-verify`), `already`
-    /// (source gone, target taken) or `changes` (the CHANGES.md log).
+    /// `ok`, `residual` (schema `series:` residual or no task edge),
+    /// `ambiguous` (multiple candidate tasks; skipped at apply unless
+    /// `--no-verify`), `already` (source gone, target taken) or `changes`
+    /// (the CHANGES.md log).
     pub note: &'static str,
 }
 
@@ -244,8 +259,10 @@ fn walk_all_md(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The role a series type maps to: `review` keeps review, everything else
-/// becomes the task's plan.
+/// The role a series maps to: `review` keeps review, everything else
+/// becomes the task's plan. The basis is the type name when known, so the
+/// `--doc` path (which labels by directory) and the full-scope path (which
+/// labels by type name) agree.
 fn role_for_type(series: &str) -> &'static str {
     if series == "review" {
         "review"
@@ -254,9 +271,27 @@ fn role_for_type(series: &str) -> &'static str {
     }
 }
 
-/// Resolve a `--doc` argument to a path under the planning root, and infer
-/// its series type from the first path segment.
-fn resolve_doc(cwd: &Path, root: &Path, schema: &Schema, raw: &str) -> Result<(PathBuf, String)> {
+/// The role basis of a series label: the declared type name when the label
+/// is a directory, the label itself otherwise.
+fn role_basis(schema: &Schema, series: &str) -> String {
+    schema
+        .ordered_types()
+        .into_iter()
+        .find(|(name, tdef)| *name != "task" && tdef.dir == series)
+        .map(|(name, _)| name.clone())
+        .unwrap_or_else(|| series.to_string())
+}
+
+/// Resolve a `--doc` argument to a path under the planning root. The series
+/// label is the first path segment when it is a declared type's directory
+/// (else `other`); the declared type name comes along when there is one,
+/// so disposition and role lookups see the same keys in every mode.
+fn resolve_doc(
+    cwd: &Path,
+    root: &Path,
+    schema: &Schema,
+    raw: &str,
+) -> Result<(PathBuf, String, Option<String>)> {
     let trimmed = raw.strip_prefix(&format!("{PLANNING_DIR}/")).unwrap_or(raw);
     let mut candidates = vec![cwd.join(trimmed), root.join(trimmed)];
     if !raw.starts_with(&format!("{PLANNING_DIR}/")) {
@@ -271,13 +306,19 @@ fn resolve_doc(cwd: &Path, root: &Path, schema: &Schema, raw: &str) -> Result<(P
         .unwrap_or(&path)
         .to_string_lossy()
         .replace('\\', "/");
-    let series = rel.split('/').next().unwrap_or("").to_string();
+    let dir = rel.split('/').next().unwrap_or("").to_string();
     // The first segment is the series dir only when it is a declared type.
-    let known = schema
+    let tname = schema
         .ordered_types()
         .iter()
-        .any(|(name, tdef)| *name != "task" && tdef.dir == series);
-    Ok((path, if known { series } else { "other".to_string() }))
+        .find(|(name, tdef)| *name != "task" && tdef.dir == dir)
+        .map(|(name, _)| name.to_string());
+    let series = if tname.is_some() {
+        dir
+    } else {
+        "other".to_string()
+    };
+    Ok((path, series, tname))
 }
 
 /// The series types in scope: `--series` wins, `--doc` paths contribute their
@@ -295,7 +336,8 @@ fn scope_types(schema: &Schema, args: &RelocateArgs<'_>) -> Vec<(String, TypeDef
 }
 
 /// The inventory for `--plan`: every doc of the scope plus the CHANGES.md
-/// logs, each with its attribution and target.
+/// logs, each with its attribution and target. `--apply` consumes the same
+/// rows, so the two modes can never disagree about a doc's destination.
 pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Result<Vec<Move>> {
     let root = cwd.join(PLANNING_DIR);
     let ctx = Ctx::build(cwd, schema)?;
@@ -307,11 +349,19 @@ pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Resul
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
     if !args.docs.is_empty() {
         for raw in &args.docs {
-            let (path, series) = resolve_doc(cwd, &root, schema, raw)?;
+            let (path, series, tname) = resolve_doc(cwd, &root, schema, raw)?;
             if !seen.insert(path.clone()) {
                 continue;
             }
-            moves.push(plan_one(cwd, &root, &ctx, path, series, &mut slots)?);
+            let keys: Vec<&str> = match &tname {
+                Some(t) => vec![t.as_str(), series.as_str()],
+                None => vec![series.as_str()],
+            };
+            let residual = residual_by_config(schema, &keys);
+            let role = role_for_type(tname.as_deref().unwrap_or(&series));
+            moves.push(plan_one(
+                &root, &ctx, path, series, residual, role, &mut slots,
+            )?);
         }
     } else {
         for (series, tdef) in scope_types(schema, args) {
@@ -338,12 +388,14 @@ pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Resul
                     });
                     continue;
                 }
+                let residual = residual_by_config(schema, &[&series, &tdef.dir]);
                 moves.push(plan_one(
-                    cwd,
                     &root,
                     &ctx,
                     path,
                     series.clone(),
+                    residual,
+                    role_for_type(&series),
                     &mut slots,
                 )?);
             }
@@ -354,26 +406,25 @@ pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Resul
 
 /// One doc's plan row: attribution, target slot, residual landing.
 fn plan_one(
-    cwd: &Path,
     root: &Path,
     ctx: &Ctx<'_>,
     path: PathBuf,
     series: String,
+    residual: bool,
+    role: &'static str,
     slots: &mut BTreeMap<(String, String), usize>,
 ) -> Result<Move> {
     let source = rel_of(root, &path);
     let (meta, _) = frontmatter::read(&path)?;
-    let residual_type = RESIDUAL_TYPES.contains(&series.as_str());
     let (task, ambiguous) = ctx.attribute(&source, &path, &meta);
-    let target = if residual_type || task.is_none() {
+    let target = if residual || task.is_none() {
         residual_target(root, &source)
     } else {
-        let role = role_for_type(&series);
         let tid = task.clone().unwrap();
         let key = (tid.clone(), role.to_string());
         let used = *slots.get(&key).unwrap_or(&0);
         slots.insert(key, used + 1);
-        let tdir = tasks::tree_under(&tasks::dir(cwd), &tid);
+        let tdir = tasks::tree_under(&root.join(tasks::TASKS_DIR), &tid);
         // Existing files keep their numbers; the batch continues after them.
         let mut n = 1usize;
         loop {
@@ -396,7 +447,7 @@ fn plan_one(
     };
     let note = if ambiguous {
         "ambiguous"
-    } else if residual_type || task.is_none() {
+    } else if residual || task.is_none() {
         "residual"
     } else {
         "ok"
@@ -529,7 +580,9 @@ fn apply(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Result<()> {
                     residual_target(&root, &m.source)
                 }
             } else {
-                let role = role_for_type(&m.series);
+                // The role basis resolves the label the same way the plan
+                // did: a directory label maps to its declared type name.
+                let role = role_for_type(&role_basis(schema, &m.series));
                 let tdir = tasks::tree_under(&tasks::dir(cwd), &m.task.clone().unwrap());
                 std::fs::create_dir_all(&tdir)?;
                 rel_of(&root, &sidecar::next_slot(&tdir, role))
@@ -705,6 +758,38 @@ mod tests {
         }
     }
 
+    fn args_doc<'a>(plan: bool, doc: &'a str) -> RelocateArgs<'a> {
+        RelocateArgs {
+            plan,
+            apply: false,
+            series: None,
+            docs: vec![doc],
+            json: false,
+            no_verify: false,
+        }
+    }
+
+    /// Replace the scaffold's default `series:` block with `block`.
+    fn add_series_cfg(cwd: &Path, block: &str) {
+        let path = cwd.join(PLANNING_DIR).join("schema.yaml");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        if let Some(cut) = text.find("\n# Series dispositions") {
+            text.truncate(cut);
+        }
+        text.push_str(block);
+        std::fs::write(&path, text).unwrap();
+    }
+
+    /// Drop the `series:` block entirely: the undeclared-series behavior.
+    fn strip_series_cfg(cwd: &Path) {
+        let path = cwd.join(PLANNING_DIR).join("schema.yaml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let cut = text
+            .find("\n# Series dispositions")
+            .expect("the template schema ships the series block");
+        std::fs::write(&path, &text[..cut]).unwrap();
+    }
+
     /// The fixture the spec asks for: three series, every attribution path.
     fn fixture() -> tempfile::TempDir {
         let tmp = scaffold();
@@ -721,7 +806,8 @@ mod tests {
         write_doc(cwd, "detail/04.md", "", "");
         // review/R_12.md: frontmatter task 12.
         write_doc(cwd, "review/R_12.md", "12", "");
-        // performance: domain log, residual by type.
+        // performance: domain log — residual via the template's series
+        // config, even with a task edge.
         write_doc(cwd, "performance/PERF_01.md", "12", "");
         // The legacy delta log rides along; the fresh scaffold's root
         // CHANGES.md steps aside so the move has somewhere to land.
@@ -754,7 +840,7 @@ mod tests {
         assert_eq!(of("detail/03.md").note, "residual");
         // review keeps the review slot.
         assert_eq!(of("review/R_12.md").target, "tasks/12/review.md");
-        // domain log -> residual by type, even with a task.
+        // domain log -> residual via the schema `series:` config, even with a task.
         assert_eq!(
             of("performance/PERF_01.md").target,
             "docs/performance/PERF_01.md"
@@ -846,5 +932,77 @@ mod tests {
         assert!(cwd.join(PLANNING_DIR).join("tasks/12/plan.md").is_file());
         assert!(cwd.join(PLANNING_DIR).join("detail/02.md").is_file());
         assert!(cwd.join(PLANNING_DIR).join("detail").exists());
+    }
+
+    #[test]
+    fn series_config_beats_attribution_and_both_modes_agree() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        add_series_cfg(cwd, "\nseries:\n  perf: residual\n");
+        register(cwd, "12", None);
+        // A perf log WITH a task edge: the config must beat the edge.
+        write_doc(cwd, "performance/PERF_01.md", "12", "");
+        let full = plan_moves(cwd, &Schema::load(cwd).unwrap(), &args(true, false)).unwrap();
+        let explicit = plan_moves(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &args_doc(true, "performance/PERF_01.md"),
+        )
+        .unwrap();
+        let f = full
+            .iter()
+            .find(|m| m.source == "performance/PERF_01.md")
+            .unwrap();
+        let e = explicit
+            .iter()
+            .find(|m| m.source == "performance/PERF_01.md")
+            .unwrap();
+        assert_eq!(f.target, "docs/performance/PERF_01.md");
+        assert_eq!(f.note, "residual");
+        // The plan/apply invariant: same doc, same destination, same note —
+        // the full-scope run (label by type name) and the --doc run (label
+        // by directory) agree, and apply consumes the very same rows.
+        assert_eq!(e.target, f.target);
+        assert_eq!(e.note, f.note);
+        // Apply lands it exactly where the plan said.
+        run(cwd, &Schema::load(cwd).unwrap(), &args(false, true)).unwrap();
+        assert!(cwd
+            .join(PLANNING_DIR)
+            .join("docs/performance/PERF_01.md")
+            .is_file());
+        assert!(!cwd
+            .join(PLANNING_DIR)
+            .join("performance/PERF_01.md")
+            .exists());
+    }
+
+    #[test]
+    fn without_series_config_the_heuristic_decides_in_both_modes() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        strip_series_cfg(cwd);
+        register(cwd, "12", None);
+        write_doc(cwd, "performance/PERF_01.md", "12", "");
+        let full = plan_moves(cwd, &Schema::load(cwd).unwrap(), &args(true, false)).unwrap();
+        let explicit = plan_moves(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &args_doc(true, "performance/PERF_01.md"),
+        )
+        .unwrap();
+        let f = full
+            .iter()
+            .find(|m| m.source == "performance/PERF_01.md")
+            .unwrap();
+        let e = explicit
+            .iter()
+            .find(|m| m.source == "performance/PERF_01.md")
+            .unwrap();
+        // No config: the retired constant no longer forces residual by type
+        // name; both modes run the attribution heuristic and agree.
+        assert_eq!(f.target, "tasks/12/plan.md");
+        assert_eq!(f.note, "ok");
+        assert_eq!(e.target, f.target);
+        assert_eq!(e.note, f.note);
     }
 }

@@ -48,6 +48,13 @@ pub struct Schema {
     /// (see `cmd::sidecar`); a declared role replaces it whole.
     #[serde(default)]
     pub doc_templates: BTreeMap<String, DocTemplate>,
+    /// `series:` — relocation dispositions for `relocate`, keyed by type
+    /// name or by its directory (both spellings resolve). A declared series
+    /// takes that path when the series directories retire into the task
+    /// tree; an undeclared series keeps the attribution heuristic. This
+    /// replaces the old hardcoded `perf`/`results` residual list.
+    #[serde(default)]
+    pub series: BTreeMap<String, SeriesDisposition>,
     /// Unknown keys are preserved on read (forward compatibility).
     #[serde(flatten)]
     #[allow(dead_code)]
@@ -94,6 +101,17 @@ pub struct DocSection {
     /// Guidance printed as the slot's budget comment in the skeleton.
     #[serde(default)]
     pub hint: Option<String>,
+}
+
+/// One `series:` entry: where a series' docs go when the series
+/// directories retire into the task tree (`relocate`).
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SeriesDisposition {
+    /// Attribute every doc to a task and move it into the task tree.
+    Task,
+    /// Always land in the residual directory (`.w1mer/docs/<series>/`).
+    Residual,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -247,6 +265,15 @@ impl Schema {
 
     pub fn type_names(&self) -> String {
         self.types.keys().cloned().collect::<Vec<_>>().join(", ")
+    }
+
+    /// The declared disposition of the first key found in `series:`;
+    /// `None` when the project declares nothing for this series (the
+    /// caller then falls back to its own heuristic).
+    pub fn series_disposition(&self, keys: &[&str]) -> Option<SeriesDisposition> {
+        keys.iter()
+            .filter_map(|k| self.series.get(*k).copied())
+            .next()
     }
 
     fn default_flag(&self, cmd: &str, flag: &str) -> Option<&serde_yaml_ng::Value> {

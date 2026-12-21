@@ -53,7 +53,7 @@ Everything the Python CLI did, plus:
 | `next [--json]` | Prints the scheduling decision. `resume` if a batch is open; `sub` with a repair target plus a fresh ledger `batch` id and fixer when an issue leaf exists (reviewer/implementer/explorer null); otherwise the main reviewer / implementer / explorer table. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
 | `new plan\|review\|results --parent <task>` | Creates a task-side document skeleton in the task's own directory (`tasks/<task>/plan.md`, `review.md`, `results.md`; further copies take numbered slots `plan-2.md`). The skeleton follows the role's template (schema `doc_templates`, built-in otherwise) and is validated against it before the write; a `plan` also fills the task's empty `doc` field. |
 | `lint [--json]` | Scans `tasks/`: every slot file against its role template (missing sections, line/char overruns, prose outside slots, with exact file lines), every other `.md` in a task directory listed as an untemplated legacy doc. Report-only: legacy docs are never rejected. `doctor` aggregates the counts as one warning. |
-| `relocate --plan [--series <s> \| --doc <path>...] [--json]` | The series-retirement construction drawing: one row per doc with its current path, owning task (task `doc` fields first, frontmatter `task` second, `body_ref` mentions as fallback), target path (`tasks/<task>/plan.md`, `review.md`, numbered slots) or the `.w1mer/docs/` residual landing. `perf`/`results` domain logs and ownerless docs are residual by definition. |
+| `relocate --plan [--series <s> \| --doc <path>...] [--json]` | The series-retirement construction drawing: one row per doc with its current path, owning task (task `doc` fields first, frontmatter `task` second, `body_ref` mentions as fallback), target path (`tasks/<task>/plan.md`, `review.md`, numbered slots) or the `.w1mer/docs/` residual landing. The series the schema's `series:` key marks `residual` (the W1MER default: `perf` and `results`) and ownerless docs are residual; an undeclared series runs the attribution heuristic. `--plan` and `--apply` share one decision path, so a doc's destination never differs between the two modes. |
 | `relocate --apply [--series <s> \| --doc <path>...] [--no-verify]` | Moves the docs, rewrites the task `doc` fields and every doc-to-doc reference to the new paths, and removes the emptied series directories (the `CHANGES.md` delta log moves to `.w1mer/CHANGES.md`). Ambiguous docs (several candidate tasks) are skipped and listed unless `--no-verify`. Apply neither builds the graph nor commits the nested repo — the orchestrator closes the wave once all pieces are in. Re-running is safe: a doc whose source is gone is skipped. |
 | `brief` | Hard-budget (<= 200 lines) status card for sub-agent startup: current batch state, open-task counts per section, the 10 oldest open tasks, and the CI push counter when `.w1mer/ci_push_state.json` exists. Self-contained, so it replaces reading the task tree + HANDOFF + STATE together. |
 | `mcp` | Stdio MCP server (JSON-RPC 2.0) exposing the archive as seven tools (table below); every tool call runs the same CLI logic. `install` registers it in each host's config. |
@@ -124,6 +124,12 @@ doc_templates:              # task-side document roles; a declared role
         max_items: 8
         max_item_chars: 40
         hint: "≤8 条，每条 ≤40 字"     # the slot's budget comment
+series:                   # relocate dispositions, keyed by type name or
+  perf: residual          # by the type's dir (both spellings resolve).
+  results: residual       # residual: .w1mer/docs/<series>/; task: attribute
+  detail: task            # to a task and move into tasks/. Undeclared
+                          # series run the attribution heuristic. The
+                          # scaffolded schema ships perf/results as residual.
 ```
 
 `doc_templates` keys are the task-side roles `plan` / `review` / `results`

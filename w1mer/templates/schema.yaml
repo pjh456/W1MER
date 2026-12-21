@@ -129,3 +129,13 @@ min_cli: "0.3.0"
 #         max_lines: 1
 #       - heading: 数据
 #         max_lines: 10
+
+# Series dispositions for `w1mer relocate`: keyed by type name (the type's
+# `dir:` also works). `residual` keeps a series out of the task tree —
+# domain logs aggregate many tasks, so they land in `.w1mer/docs/<series>/`;
+# `task` attributes each doc to its task. Undeclared series run the
+# attribution heuristic. The W1MER protocol default: the two domain-log
+# series are residual.
+series:
+  perf: residual
+  results: residual
