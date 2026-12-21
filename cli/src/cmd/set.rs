@@ -26,6 +26,6 @@ pub fn run_set(
     frontmatter::write(&path, &meta, &body)?;
     let rel = path.strip_prefix(cwd).unwrap_or(&path);
     println!("{}: state -> {state}", rel.display());
-    wstore::commit(cwd, &format!("set: {kind} {id} {old}→{state}"));
+    wstore::commit_paths(cwd, &format!("set: {kind} {id} {old}→{state}"), &[path]);
     Ok(())
 }

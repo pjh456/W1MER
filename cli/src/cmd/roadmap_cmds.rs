@@ -213,6 +213,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
     }
     let _guard = crate::state::lock(cwd)?;
     let mut all = tasks::load_all(cwd)?;
+    let mut touched: Vec<std::path::PathBuf> = Vec::new();
 
     // The pre-change state names the move in the nested repo's commit message.
     let old_state = all
@@ -242,6 +243,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             .unwrap_or_else(|| format!("task {}", args.id));
         let task = Task::new(args.id, &section, &title, args.doc.unwrap_or("—"));
         tasks::save(cwd, &task)?;
+        touched.push(tasks::file_for(cwd, &task.id));
         all.push(task);
         all.sort_by_key(|t| crate::roadmap::id_key(&t.id));
         println!("registered task {} in tasks/  [{section}]", args.id);
@@ -261,7 +263,9 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
     if let Some(s) = args.section {
         if s != old_section {
             all[idx].section = s.to_string();
-            tasks::ensure_section(cwd, s);
+            if tasks::ensure_section(cwd, s) {
+                touched.push(tasks::sections_path(cwd));
+            }
         }
     }
     if let Some(g) = args.goal {
@@ -272,6 +276,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
     }
     let moved_section = args.section.is_some() && args.section != Some(old_section.as_str());
     tasks::save(cwd, &all[idx])?;
+    touched.push(tasks::file_for(cwd, &all[idx].id));
     let (new_state, new_effect) = (all[idx].state.clone(), all[idx].effect.clone());
 
     if args.auto_close {
@@ -282,6 +287,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
                 println!("auto-closed {id} -> {state} (all descendants closed)");
                 if let Some(t) = all.iter().find(|t| &t.id == id) {
                     tasks::save(cwd, t)?;
+                    touched.push(tasks::file_for(cwd, &t.id));
                 }
             }
         } else {
@@ -290,6 +296,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
                 println!("reopened {id} -> todo (a descendant is active again)");
                 if let Some(t) = all.iter().find(|t| t.id == *id) {
                     tasks::save(cwd, t)?;
+                    touched.push(tasks::file_for(cwd, &t.id));
                 }
             }
         }
@@ -314,7 +321,7 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
         (None, None) if !args.acceptance.is_empty() => "acceptance".to_string(),
         (None, None) => "register".to_string(),
     };
-    wstore::commit(cwd, &format!("set: {} {}", args.id, change));
+    wstore::commit_paths(cwd, &format!("set: {} {}", args.id, change), &touched);
     Ok(())
 }
 
@@ -325,8 +332,9 @@ pub fn run_defer(cwd: &Path, id: &str) -> Result<()> {
     task.defer += 1;
     let n = task.defer;
     tasks::save(cwd, &task)?;
+    let path = tasks::file_for(cwd, &task.id);
     println!("task {id}: defer -> {n}");
-    wstore::commit(cwd, &format!("defer: {id} →{n}"));
+    wstore::commit_paths(cwd, &format!("defer: {id} →{n}"), &[path]);
     Ok(())
 }
 
@@ -337,11 +345,13 @@ pub fn run_re_rank(cwd: &Path, schema: &Schema) -> Result<()> {
     let _guard = crate::state::lock(cwd)?;
     let tdef = schema.type_def("task")?;
     let all = tasks::load_all(cwd)?;
+    let mut touched: Vec<std::path::PathBuf> = Vec::new();
     let mut reset = 0usize;
     for mut t in all {
         if tdef.is_closed_state(&t.state) && t.defer != 0 {
             t.defer = 0;
             tasks::save(cwd, &t)?;
+            touched.push(tasks::file_for(cwd, &t.id));
             reset += 1;
         }
     }
@@ -349,9 +359,10 @@ pub fn run_re_rank(cwd: &Path, schema: &Schema) -> Result<()> {
         println!("no changes");
     } else {
         println!("re-rank: reset defer on {reset} closed task(s)");
-        wstore::commit(
+        wstore::commit_paths(
             cwd,
             &format!("re-rank: reset defer on {reset} closed task(s)"),
+            &touched,
         );
     }
     Ok(())

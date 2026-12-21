@@ -483,7 +483,7 @@ fn touch(cwd: &Path, doc: &str) -> Result<()> {
     let (mut meta, body) = frontmatter::read(&path)?;
     frontmatter::set(&mut meta, "verified_at", &short);
     frontmatter::write(&path, &meta, &body)?;
-    wstore::commit(cwd, &format!("staleness: touch {rel}"));
+    wstore::commit_paths(cwd, &format!("staleness: touch {rel}"), &[path]);
     println!("touched {PLANNING_DIR}/{rel}  (verified_at {short})");
     Ok(())
 }

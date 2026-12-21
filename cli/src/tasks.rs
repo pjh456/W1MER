@@ -320,14 +320,15 @@ pub fn write_section_order(cwd: &Path, order: &[String]) -> Result<()> {
     write_atomic(&sections_path(cwd), &text)
 }
 
-/// Append an unknown section to the order file (no-op when known).
-pub fn ensure_section(cwd: &Path, section: &str) {
+/// Append an unknown section to the order file (no-op when known). Returns
+/// whether the order file was written, so callers commit only real writes.
+pub fn ensure_section(cwd: &Path, section: &str) -> bool {
     let mut order = section_order(cwd);
     if order.iter().any(|s| s == section) {
-        return;
+        return false;
     }
     order.push(section.to_string());
-    let _ = write_section_order(cwd, &order);
+    write_section_order(cwd, &order).is_ok()
 }
 
 // ---------------------------------------------------------------------------

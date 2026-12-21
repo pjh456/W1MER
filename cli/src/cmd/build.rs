@@ -37,9 +37,10 @@ pub fn run_build(cwd: &Path, schema: &Schema) -> Result<()> {
     // `new`/`set`/`adopt` must not interleave with that scan.
     let _guard = crate::state::lock(cwd)?;
     let (docs, edges) = build_inner(cwd, schema)?;
-    wstore::commit(
+    wstore::commit_paths(
         cwd,
         &format!("build: doc_graph {docs} docs / {edges} edges"),
+        &[GRAPH_NAME],
     );
     Ok(())
 }

@@ -101,14 +101,17 @@ pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     }
     let body = body_for(cwd, args.kind, schema.zh(), &nid, &state, &title)?;
     frontmatter::write(&path, &meta, &body)?;
+    let mut touched = vec![path.clone()];
     if tdef.links_to_task_doc(args.kind) {
         if let Some(parent) = args.parent {
-            link_parent_doc(cwd, parent, &path)?;
+            if let Some(task_path) = link_parent_doc(cwd, parent, &path)? {
+                touched.push(task_path);
+            }
         }
     }
     let rel = path.strip_prefix(cwd).unwrap_or(&path);
     println!("created {}  (id={nid})", rel.display());
-    wstore::commit(cwd, &new_message(args.kind, &nid, args.parent));
+    wstore::commit_paths(cwd, &new_message(args.kind, &nid, args.parent), &touched);
     Ok(())
 }
 
@@ -161,6 +164,7 @@ fn new_sidecar(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     }
     let path = sidecar::next_slot(&task_dir, args.kind);
     std::fs::write(&path, &body)?;
+    let mut touched = vec![path.clone()];
     let rel = path
         .strip_prefix(cwd)
         .unwrap_or(&path)
@@ -172,10 +176,11 @@ fn new_sidecar(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
         if current.is_empty() || current == "—" || current == "-" {
             task.doc = rel.clone();
             tasks::save(cwd, &task)?;
+            touched.push(tasks::file_for(cwd, &task.id));
             println!("linked task {parent} doc -> {rel}");
         }
     }
-    wstore::commit(cwd, &format!("new: {} {parent}", args.kind));
+    wstore::commit_paths(cwd, &format!("new: {} {parent}", args.kind), &touched);
     Ok(())
 }
 
@@ -183,13 +188,13 @@ fn new_sidecar(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
 ///
 /// The explorer runs `new detail --parent <task>` but often forgets the second
 /// `set task --doc` call, leaving a readiness-backlog warning in `doctor`.
-fn link_parent_doc(cwd: &Path, task: &str, path: &Path) -> Result<()> {
+fn link_parent_doc(cwd: &Path, task: &str, path: &Path) -> Result<Option<std::path::PathBuf>> {
     let Some(mut t) = tasks::load_one(cwd, task)? else {
-        return Ok(());
+        return Ok(None);
     };
     let current = t.doc.trim();
     if !current.is_empty() && current != "—" && current != "-" {
-        return Ok(());
+        return Ok(None);
     }
     let rel = path
         .strip_prefix(cwd.join(PLANNING_DIR))
@@ -198,8 +203,9 @@ fn link_parent_doc(cwd: &Path, task: &str, path: &Path) -> Result<()> {
         .replace('\\', "/");
     t.doc = rel.clone();
     tasks::save(cwd, &t)?;
+    let saved = tasks::file_for(cwd, &t.id);
     println!("linked task {task} doc -> {rel}");
-    Ok(())
+    Ok(Some(saved))
 }
 
 fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
@@ -238,8 +244,9 @@ fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     let doc = args.doc.unwrap_or("—");
     let task = tasks::Task::new(&nid, &section, &title, doc);
     tasks::save(cwd, &task)?;
+    let path = tasks::file_for(cwd, &task.id);
     println!("added task {nid}: {title}  [{section}]");
-    wstore::commit(cwd, &new_message("task", &nid, args.parent));
+    wstore::commit_paths(cwd, &new_message("task", &nid, args.parent), &[path]);
     Ok(())
 }
 

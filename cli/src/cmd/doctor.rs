@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::assets;
 use crate::cmd::series::{doc_cell_status, review_doc_for, walk};
@@ -31,8 +31,14 @@ impl Report {
 }
 
 /// Repair both parent/child state contradictions until the task tree is
-/// consistent again. Returns how many task files changed.
-fn fix_parent_contradictions(cwd: &Path, zh: bool, open_states: &[String]) -> Result<usize> {
+/// consistent again. Returns how many task files changed and records each
+/// written path in `touched` for the path-scoped commit.
+fn fix_parent_contradictions(
+    cwd: &Path,
+    zh: bool,
+    open_states: &[String],
+    touched: &mut Vec<PathBuf>,
+) -> Result<usize> {
     let all = tasks::load_all(cwd)?;
     let max_passes = all.len().saturating_mul(2) + 4;
     let mut fixed = 0usize;
@@ -59,6 +65,7 @@ fn fix_parent_contradictions(cwd: &Path, zh: bool, open_states: &[String]) -> Re
             for id in &reopened {
                 if let Some(t) = all.iter().find(|t| &t.id == id) {
                     tasks::save(cwd, t)?;
+                    touched.push(tasks::file_for(cwd, &t.id));
                 }
             }
             fixed += reopened.len();
@@ -90,6 +97,7 @@ fn fix_parent_contradictions(cwd: &Path, zh: bool, open_states: &[String]) -> Re
             for (id, _) in &closed {
                 if let Some(t) = all.iter().find(|t| &t.id == id) {
                     tasks::save(cwd, t)?;
+                    touched.push(tasks::file_for(cwd, &t.id));
                 }
             }
             fixed += closed.len();
@@ -110,7 +118,8 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
             .get("task")
             .map(|t| t.open_states.as_slice())
             .unwrap_or(&[]);
-        let fixed = fix_parent_contradictions(cwd, schema.zh(), open_states)?;
+        let mut touched: Vec<PathBuf> = Vec::new();
+        let fixed = fix_parent_contradictions(cwd, schema.zh(), open_states, &mut touched)?;
         if fixed > 0 && !json {
             println!("doctor --fix: repaired {fixed} parent/child contradiction(s)");
         }
@@ -140,6 +149,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
             }
             if closed > 0 {
                 crate::state::save_locked(cwd, &mut st)?;
+                touched.push(state_path(cwd));
                 if !json {
                     println!(
                         "doctor --fix: closed {closed} unclosed non-current STATE.json entr{}",
@@ -153,10 +163,11 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         } else {
             crate::cmd::build::build_inner(cwd, schema)?;
         }
+        touched.push(cwd.join(PLANNING_DIR).join(crate::cmd::build::GRAPH_NAME));
         drop(guard);
         // Only a repair leaves the archive dirty; a no-op `--fix` changes
-        // nothing and the commit helper skips the empty tree.
-        wstore::commit(cwd, "doctor: repair archive");
+        // nothing and the commit helper skips the empty staged set.
+        wstore::commit_paths(cwd, "doctor: repair archive", &touched);
     }
 
     let report = scan(cwd, schema, verbose)?;

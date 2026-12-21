@@ -17,9 +17,10 @@
 //! `--plan` prints the mapping table without touching anything — it is the
 //! construction drawing for parallel movers. `--apply` moves the files,
 //! rewrites the task `doc` fields and every doc-to-doc reference, and removes
-//! the emptied series directories. Apply neither builds the graph nor commits
-//! the nested repo: the orchestrator rebuilds and commits once all pieces are
-//! in. Re-running is safe: a doc whose source is gone is skipped.
+//! the emptied series directories. Apply commits the paths it moved and
+//! rewrote to the nested repo but does not build the graph (the orchestrator
+//! still runs `build` once all pieces are in). Re-running is safe: a doc whose
+//! source is gone is skipped.
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +33,7 @@ use crate::frontmatter;
 use crate::schema::{Schema, SeriesDisposition, TypeDef};
 use crate::tasks;
 use crate::util::PLANNING_DIR;
+use crate::wstore;
 
 /// The residual directory for domain logs and ownerless docs.
 pub const RESIDUAL_DIR: &str = "docs";
@@ -645,6 +647,7 @@ fn apply(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Result<()> {
     // body, exact path strings, longest source first.
     pairs.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
     let mut rewritten = 0usize;
+    let mut rewritten_paths: Vec<PathBuf> = Vec::new();
     for file in rewrite_targets(&root)? {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
@@ -659,6 +662,7 @@ fn apply(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Result<()> {
         }
         if out != text {
             std::fs::write(&file, &out)?;
+            rewritten_paths.push(file);
             rewritten += 1;
         }
     }
@@ -684,6 +688,17 @@ fn apply(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Result<()> {
     for e in &errors {
         eprintln!("error: {e}");
     }
+    let mut touched: Vec<PathBuf> = Vec::new();
+    for (src, dst) in &pairs {
+        touched.push(root.join(src));
+        touched.push(root.join(dst));
+    }
+    touched.extend(rewritten_paths);
+    wstore::commit_paths(
+        cwd,
+        &format!("relocate: {moved} moved, {rewritten} rewritten"),
+        &touched,
+    );
     if !errors.is_empty() {
         bail!("{} doc(s) could not be moved", errors.len());
     }
@@ -912,8 +927,14 @@ mod tests {
         assert!(!w("detail").exists());
         assert!(!w("review").exists());
         assert!(!w("performance").exists());
-        // apply neither builds nor commits: no graph was written by it.
-        // (The nested repo's commit is the orchestrator's closing move.)
+        // apply commits its moved paths but does not build the graph.
+        let log = std::process::Command::new("git")
+            .args(["log", "--format=%s", "-1"])
+            .current_dir(cwd.join(PLANNING_DIR))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&log.stdout);
+        assert!(log.contains("relocate: "), "{log}");
     }
 
     #[test]

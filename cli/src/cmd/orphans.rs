@@ -57,11 +57,19 @@ pub fn run(cwd: &Path, schema: &Schema, args: &OrphansArgs) -> Result<()> {
     if args.archive && !orphans.is_empty() {
         let dest = pack(cwd, &orphans)?;
         let root = cwd.join(PLANNING_DIR);
+        let mut touched: Vec<PathBuf> = Vec::with_capacity(orphans.len() + 1);
         for d in &orphans {
-            std::fs::remove_file(root.join(&d.rel))?;
+            let path = root.join(&d.rel);
+            std::fs::remove_file(&path)?;
+            touched.push(path);
         }
         build_inner_quiet(cwd, schema)?;
-        wstore::commit(cwd, &format!("orphans: archived {} doc(s)", orphans.len()));
+        touched.push(root.join(GRAPH_NAME));
+        wstore::commit_paths(
+            cwd,
+            &format!("orphans: archived {} doc(s)", orphans.len()),
+            &touched,
+        );
         if args.json {
             let out = serde_json::json!({
                 "archived": orphans.len(),

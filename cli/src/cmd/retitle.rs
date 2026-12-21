@@ -579,10 +579,13 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
     let mut renamed = 0usize;
     let mut fm_fixed = 0usize;
     let mut title_fixed = 0usize;
+    let mut touched: Vec<PathBuf> = Vec::new();
     for pl in &changed {
         write_atomic(&pl.dst, &pl.rendered)?;
+        touched.push(pl.dst.clone());
         if pl.renamed {
             std::fs::remove_file(&pl.src)?;
+            touched.push(pl.src.clone());
             renamed += 1;
         }
         if pl.frontmatter_fixed {
@@ -594,8 +597,10 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
     }
     for (path, text) in &road_texts {
         write_atomic(path, text)?;
+        touched.push(path.clone());
     }
     build_inner_quiet(cwd, schema)?;
+    touched.push(root.join(GRAPH_NAME));
 
     // Verification: every pre-migration edge and referenced doc must still
     // exist under the new identities. One loss rolls the whole migration back.
@@ -659,7 +664,11 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
     }
-    wstore::commit(cwd, &format!("retitle: {renamed} doc(s) migrated"));
+    wstore::commit_paths(
+        cwd,
+        &format!("retitle: {renamed} doc(s) migrated"),
+        &touched,
+    );
     Ok(0)
 }
 

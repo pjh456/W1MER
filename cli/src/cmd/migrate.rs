@@ -23,7 +23,7 @@
 
 use anyhow::{bail, Result};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::schema::Schema;
 use crate::tasks::{self, Task};
@@ -57,7 +57,8 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
     };
 
     // (task, target root, source row) for every row this run writes.
-    let mut written: Vec<(Task, std::path::PathBuf)> = Vec::new();
+    let mut written: Vec<(Task, PathBuf)> = Vec::new();
+    let mut touched: Vec<PathBuf> = Vec::new();
     let mut synthesized = BTreeSet::new();
     let mut migrated = 0usize;
     let mut skipped = 0usize;
@@ -109,9 +110,11 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
                     acceptance: Vec::new(),
                 };
                 write_task(&root, &ancestor)?;
+                touched.push(tasks::file_under(&root, &ancestor.id));
                 synthesized.insert(prefix.clone());
             }
             write_task(&root, &task)?;
+            touched.push(dest.clone());
             written.push((task, dest));
             migrated += 1;
         }
@@ -119,6 +122,7 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
 
     if !section_order.is_empty() && !tasks::sections_path(cwd).exists() {
         tasks::write_section_order(cwd, &section_order)?;
+        touched.push(tasks::sections_path(cwd));
     }
 
     // STATE.json: the task-state fields it may still carry moved here.
@@ -126,6 +130,7 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
     let stripped = crate::state::strip_task_fields(&mut st);
     if stripped > 0 {
         crate::state::save_locked(cwd, &mut st)?;
+        touched.push(crate::state::state_path(cwd));
     }
 
     // Zero loss: every row written this run must be findable in its file.
@@ -147,9 +152,10 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
         tasks::dir(cwd).display(),
         synthesized.len()
     );
-    wstore::commit(
+    wstore::commit_paths(
         cwd,
         &format!("migrate: {migrated} tasks from the ROADMAP tables"),
+        &touched,
     );
     Ok(())
 }

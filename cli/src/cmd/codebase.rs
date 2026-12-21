@@ -114,17 +114,25 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<
     }
 
     let mut applied: BTreeMap<String, usize> = BTreeMap::new();
+    let mut touched: Vec<PathBuf> = Vec::new();
     for (m, path, text, n) in &prepared {
         write_atomic(path, text)?;
+        touched.push(path.clone());
         applied.insert(m.clone(), *n);
         if !json {
             println!("updated {m}.md  (+{n} deltas)");
         }
     }
     update_last_sync(cwd, &modules, &stamp)?;
+    touched.push(root.join("codebase").join("INDEX.md"));
     let cleared = clear_deltas(&body);
     frontmatter::write(&changes, &meta, &cleared)?;
-    wstore::commit(cwd, &format!("sync: compact {} deltas", deltas.len()));
+    touched.push(changes.clone());
+    wstore::commit_paths(
+        cwd,
+        &format!("sync: compact {} deltas", deltas.len()),
+        &touched,
+    );
     if json {
         println!(
             "{}",
@@ -225,7 +233,11 @@ pub fn run_delta(cwd: &Path, schema: &Schema, module: Option<&str>, text: &str) 
     let new_body = append_delta(&body, &format!("- {bullet}"));
     frontmatter::write(&path, &meta, &new_body)?;
     println!("recorded delta: - {bullet}");
-    wstore::commit(cwd, &format!("delta: {}", module.unwrap_or("unassigned")));
+    wstore::commit_paths(
+        cwd,
+        &format!("delta: {}", module.unwrap_or("unassigned")),
+        &[path],
+    );
     Ok(())
 }
 

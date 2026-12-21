@@ -231,10 +231,13 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
     }
 
     // Commit phase: every touched task file, then the graph rebuild.
+    let mut touched: Vec<std::path::PathBuf> = Vec::new();
     for t in &changed {
         tasks::save(cwd, t)?;
+        touched.push(tasks::file_for(cwd, &t.id));
     }
     build_inner_quiet(cwd, schema)?;
+    touched.push(cwd.join(crate::util::PLANNING_DIR).join(GRAPH_NAME));
     let (post_nodes, post_edges) = graph_counts(cwd)?;
 
     if !json {
@@ -255,9 +258,10 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
     }
-    wstore::commit(
+    wstore::commit_paths(
         cwd,
         &format!("trim: {tasks_trimmed} title, {effects_trimmed} effect fields trimmed"),
+        &touched,
     );
     Ok(0)
 }

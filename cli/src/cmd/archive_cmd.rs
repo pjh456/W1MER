@@ -108,10 +108,13 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
         return Ok(());
     }
 
+    let mut touched: Vec<std::path::PathBuf> = Vec::new();
     for id in &roots {
         let src = tasks::tree_under(&tasks::dir(cwd), id);
         let dst = tasks::tree_under(&tasks::archive_dir(cwd), id);
         tasks::move_tree(&src, &dst)?;
+        touched.push(src);
+        touched.push(dst);
     }
 
     if !to_archive.is_empty() {
@@ -131,14 +134,16 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
         }
         archived["updated"] = serde_json::Value::String(now_iso());
         write_atomic(&path, &(serde_json::to_string_pretty(&archived)? + "\n"))?;
+        touched.push(path);
         state::save_locked(cwd, &mut st)?;
+        touched.push(state::state_path(cwd));
     }
 
     let mut change = format!("{} closed task tree(s)", roots.len());
     if !to_archive.is_empty() {
         change.push_str(&format!(", {} ledger entries", to_archive.len()));
     }
-    wstore::commit(cwd, &format!("archive: {change}"));
+    wstore::commit_paths(cwd, &format!("archive: {change}"), &touched);
 
     println!(
         "archived {} task tree(s) ({archived_tasks} task file(s)); moved {} ledger entr{}",

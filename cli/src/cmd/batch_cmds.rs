@@ -161,9 +161,10 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
         git.short(&head),
         args.kind.as_str()
     );
-    wstore::commit(
+    wstore::commit_paths(
         cwd,
         &format!("batch-start: {} base={}", args.task, git.short(&head)),
+        &["STATE.json", "doc_graph.json"],
     );
     let epics = crate::cmd::roadmap_cmds::open_epics(cwd, schema)?;
     if epics.iter().any(|e| e == args.task) {
@@ -226,9 +227,10 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     crate::cmd::build::build_inner_quiet(cwd, schema)?;
     state::save_locked(cwd, &mut st)?;
     println!("batch-end {}  end={}", args.task, git.short(&head));
-    wstore::commit(
+    wstore::commit_paths(
         cwd,
         &format!("batch-end: {} end={}", args.task, git.short(&head)),
+        &["STATE.json", "doc_graph.json"],
     );
     if let Some(w) = warning {
         eprintln!("warning: {w}");
@@ -298,7 +300,7 @@ pub fn run_ensure(cwd: &Path, args: &StartArgs<'_>) -> Result<()> {
         args.kind.as_str()
     );
     if state_signature(cwd) != sig_before {
-        wstore::commit(cwd, &format!("ensure: {}", args.task));
+        wstore::commit_paths(cwd, &format!("ensure: {}", args.task), &["STATE.json"]);
     }
     Ok(())
 }
@@ -344,7 +346,7 @@ pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
     info.at = Some(now_iso());
     state::save_locked(cwd, &mut st)?;
     println!("role {role} joined for {task}");
-    wstore::commit(cwd, &format!("role-join: {task} {role}"));
+    wstore::commit_paths(cwd, &format!("role-join: {task} {role}"), &["STATE.json"]);
     Ok(())
 }
 

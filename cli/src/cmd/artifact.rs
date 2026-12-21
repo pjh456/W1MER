@@ -173,7 +173,7 @@ pub fn run_init(cwd: &Path) -> Result<()> {
         "wrote {PLANNING_DIR}/{REGISTRY_NAME} — fill the rules in, \
          then batch-start copies them"
     );
-    wstore::commit(cwd, "artifact-init: scaffold registry");
+    wstore::commit_paths(cwd, "artifact-init: scaffold registry", &[path]);
     Ok(())
 }
 

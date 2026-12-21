@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
-use super::build::build_inner;
+use super::build::{build_inner, GRAPH_NAME};
 use super::series::{collect_files, next_id, valid_state, walk};
 use crate::frontmatter;
 use crate::schema::{Schema, TypeDef};
@@ -244,6 +244,7 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
     let mut state_reset = 0usize;
     let mut failures: Vec<String> = Vec::new();
     let mut plan = Vec::new();
+    let mut touched: Vec<PathBuf> = Vec::new();
 
     for src in &paths {
         let src_canon = src.canonicalize().unwrap_or_else(|_| src.clone());
@@ -357,6 +358,8 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
             adopted += 1;
             continue;
         }
+        touched.push(src.clone());
+        touched.push(dst.clone());
         let written = write_and_remove(&dst, src, &meta, &body);
         match written {
             Ok(()) => adopted += 1,
@@ -374,9 +377,14 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
     }
     if !args.dry_run && !args.no_build && adopted > 0 {
         build_inner(cwd, schema)?;
+        touched.push(cwd.join(PLANNING_DIR).join(GRAPH_NAME));
     }
     if !args.dry_run && adopted > 0 {
-        wstore::commit(cwd, &format!("adopt: {} {adopted} doc(s)", args.kind));
+        wstore::commit_paths(
+            cwd,
+            &format!("adopt: {} {adopted} doc(s)", args.kind),
+            &touched,
+        );
     }
     for e in &failures {
         eprintln!("error: {e}");
@@ -509,10 +517,12 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
         write_and_remove(&dst, &src, &meta, &body)?;
         println!("adopted {rel_src} -> {rel_dst}  (id={nid})");
     }
+    let mut touched = vec![src.clone(), dst.clone()];
     if !args.no_build {
         build_inner(cwd, schema)?;
+        touched.push(cwd.join(PLANNING_DIR).join(GRAPH_NAME));
     }
-    wstore::commit(cwd, &format!("adopt: {} {nid}", args.kind));
+    wstore::commit_paths(cwd, &format!("adopt: {} {nid}", args.kind), &touched);
     Ok(())
 }
 

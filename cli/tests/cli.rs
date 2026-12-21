@@ -70,19 +70,24 @@ impl Fixture {
         assert!(st.success(), "git {args:?} failed");
     }
 
-    /// Commit subjects of the nested `.w1mer` repo, newest first.
-    fn w1mer_log(&self) -> String {
+    /// Run git in the nested `.w1mer` repo and capture stdout.
+    fn w1mer_git(&self, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
-            .args(["log", "--format=%s"])
+            .args(args)
             .current_dir(self.path().join(".w1mer"))
             .output()
             .unwrap();
         assert!(
             out.status.success(),
-            ".w1mer is not a git repo: {}",
+            "git {args:?} in .w1mer failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    /// Commit subjects of the nested `.w1mer` repo, newest first.
+    fn w1mer_log(&self) -> String {
+        self.w1mer_git(&["log", "--format=%s"])
     }
 
     fn w1mer_commit_count(&self) -> i64 {
@@ -221,6 +226,28 @@ fn w1mer_is_a_nested_repo_that_commits_every_mutation() {
     f.ok(&["init"]);
     assert_eq!(f.w1mer_commit_count(), count, "init was not idempotent");
     assert!(f.w1mer_log().contains("init: scaffold planning state"));
+}
+
+#[test]
+fn nested_commit_is_scoped_to_the_files_the_command_wrote() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    // An unrelated tracked archive file carries an uncommitted edit.
+    f.write(".w1mer/ROADMAP.md", "unrelated dirty edit\n");
+
+    f.ok(&["set", "task", "01", "--state", "done"]);
+
+    // The mutation's commit contains its own task file and not the unrelated
+    // dirty file, which stays modified in the working tree.
+    let committed = f.w1mer_git(&["show", "--name-only", "--format=", "HEAD"]);
+    assert!(committed.contains("tasks/01/task.toml"), "{committed}");
+    assert!(!committed.contains("ROADMAP.md"), "{committed}");
+    let task_toml = f.w1mer_git(&["show", "HEAD:tasks/01/task.toml"]);
+    assert!(task_toml.contains("state = \"done\""), "{task_toml}");
+    let status = f.w1mer_git(&["status", "--porcelain"]);
+    assert!(status.contains("ROADMAP.md"), "{status}");
+    assert!(status.contains(" M ROADMAP.md") || status.contains("M  ROADMAP.md"));
+    assert_eq!(f.read(".w1mer/ROADMAP.md"), "unrelated dirty edit\n");
 }
 
 #[test]
