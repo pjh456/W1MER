@@ -158,7 +158,10 @@ frontmatter but predate the contract: `--check` reports the three violation
 kinds (missing contract fields, titles over 80 characters or carrying
 process-noise words like 侦察/定稿/探索卡, slug filenames), `--apply` repairs
 all three in one all-or-nothing pass — frontmatter completion follows the
-`adopt` inference rules, files are renamed to pure ids, every reference in
+`adopt` inference rules, cold-start documents get their `anchors` extracted
+from the body's `crates/...rs` references (`:line` suffixes dropped, a
+backticked symbol on the same line carried along) with `verified_at` stamped
+the day of the assignment, files are renamed to pure ids, every reference in
 ROADMAP/ROADMAP_ARCHIVE/doc bodies is rewritten by exact path string, and the
 rebuilt graph must lose no reference or the whole migration rolls back.
 

@@ -8,11 +8,12 @@
 //!
 //! `--check` lists the violations (exit 1 when any remain); `--apply`
 //! completes the frontmatter (id/task/state by the `adopt` inference rules,
-//! title translated from the slug when missing), renames files to pure ids,
-//! rewrites every reference by exact path string (ROADMAP and
-//! ROADMAP_ARCHIVE Doc cells plus document bodies), rebuilds the doc graph
-//! and verifies zero reference loss — one lost edge and the whole migration
-//! rolls back to the pre-state.
+//! title translated from the slug when missing, `anchors` cold-started from
+//! the body's code references), renames files to pure ids, rewrites every
+//! reference by exact path string (ROADMAP and ROADMAP_ARCHIVE Doc cells
+//! plus document bodies), rebuilds the doc graph and verifies zero
+//! reference loss — one lost edge and the whole migration rolls back to the
+//! pre-state.
 
 use anyhow::{bail, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +25,7 @@ use super::build::{build_inner_quiet, GRAPH_NAME};
 use super::series::{collect_files, next_id, walk};
 use crate::frontmatter;
 use crate::schema::{Schema, TypeDef};
-use crate::util::{write_atomic, PLANNING_DIR};
+use crate::util::{today_iso, write_atomic, PLANNING_DIR};
 use crate::wstore;
 
 /// Process-noise words a title must not carry (extend this list freely).
@@ -447,6 +448,23 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
                 }
             }
 
+            // Cold-start anchors: a missing or empty `anchors` field is
+            // filled from the body's `crates/...rs` paths; an existing value
+            // never changes, and a doc without extractable anchors stays
+            // empty. The verification date is stamped with the assignment.
+            if frontmatter::get(&meta, "anchors").unwrap_or("").is_empty() {
+                let anchors = extract_anchors(&orig_body);
+                if !anchors.is_empty() {
+                    frontmatter::set(&mut meta, "anchors", &anchors.join(","));
+                    if frontmatter::get(&meta, "verified_at")
+                        .unwrap_or("")
+                        .is_empty()
+                    {
+                        frontmatter::set(&mut meta, "verified_at", &today_iso());
+                    }
+                }
+            }
+
             let task_val = frontmatter::get(&meta, "task").unwrap_or("").to_string();
             frontmatter::complete_contract(&mut meta, |key| match key {
                 "id" => nid.clone(),
@@ -644,6 +662,51 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
     }
     wstore::commit(cwd, &format!("retitle: {renamed} doc(s) migrated"));
     Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// Cold-start anchors (code references in the body)
+// ---------------------------------------------------------------------------
+
+/// Code anchors for a cold-start document: the `crates/...*.rs` paths the
+/// body mentions. Steps:
+///
+/// - take each path reference, dropping a `:line` suffix (lines drift);
+/// - when a backticked identifier precedes the path on the same line and
+///   looks like a symbol, carry it as `path:symbol`; otherwise the path
+///   alone is the anchor;
+/// - de-duplicate in order of appearance.
+fn extract_anchors(body: &str) -> Vec<String> {
+    static PATH_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static TICK_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static SYM_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let path_re =
+        PATH_RE.get_or_init(|| regex::Regex::new(r"crates/[\w./-]+\.rs(?::\d+)?").unwrap());
+    let tick_re = TICK_RE.get_or_init(|| regex::Regex::new(r"`([^`\n]+)`").unwrap());
+    let sym_re = SYM_RE.get_or_init(|| regex::Regex::new(r"^[A-Za-z_][\w:]*$").unwrap());
+
+    let mut out: Vec<String> = Vec::new();
+    for line in body.lines() {
+        for caps in path_re.captures_iter(line) {
+            let m = caps.get(0).unwrap();
+            let path = m.as_str().split(':').next().unwrap_or(m.as_str());
+            let symbol = tick_re
+                .captures_iter(line)
+                .filter_map(|c| c.get(1))
+                .filter(|t| t.end() <= m.start())
+                .map(|t| t.as_str().trim())
+                .filter(|t| sym_re.is_match(t))
+                .last();
+            let anchor = match symbol {
+                Some(s) => format!("{path}:{s}"),
+                None => path.to_string(),
+            };
+            if !out.contains(&anchor) {
+                out.push(anchor);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -888,5 +951,71 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(pure_name(&custom, "R_08_1"), "R_08_1.md");
+    }
+
+    #[test]
+    fn anchors_drop_line_numbers_and_take_backtick_symbols() {
+        // No backtick context: the pure paths, line numbers dropped.
+        let body =
+            "见 crates/oxide_vm/src/vm/mod.rs:1362 与 crates/oxide_emit/src/compile_ctx.rs。\n";
+        assert_eq!(
+            extract_anchors(body),
+            vec![
+                "crates/oxide_vm/src/vm/mod.rs".to_string(),
+                "crates/oxide_emit/src/compile_ctx.rs".to_string()
+            ]
+        );
+        // A backticked identifier before the path on the same line is the
+        // symbol; later backticks and prose spans do not leak in.
+        let body = "`Vm::run` 在 crates/oxide_vm/src/vm/mod.rs:1362 分派，见 `foo bar`。\n";
+        assert_eq!(
+            extract_anchors(body),
+            vec!["crates/oxide_vm/src/vm/mod.rs:Vm::run".to_string()]
+        );
+        // Duplicates collapse; non-crates paths never anchor.
+        let body = "crates/a.rs 与 crates/a.rs:99，还有 src/b.rs:1。\n";
+        assert_eq!(extract_anchors(body), vec!["crates/a.rs".to_string()]);
+    }
+
+    #[test]
+    fn apply_stamps_cold_start_anchors_once() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        // A legacy doc whose body carries two code paths.
+        write_doc(
+            cwd,
+            "detail/1336_方向根因.md",
+            "# 根因\n\n分派点在 crates/oxide_vm/src/vm/mod.rs:1362，\n上下文见 crates/oxide_emit/src/compile_ctx.rs。\n",
+        );
+        // A doc without any code reference: anchors stay empty.
+        write_doc(cwd, "detail/204_词法.md", "# 词法\n\n无代码引用。\n");
+
+        run_apply(cwd);
+
+        let (meta, _) = read_doc(cwd, "detail/1336.md");
+        assert_eq!(
+            frontmatter::get(&meta, "anchors"),
+            Some("crates/oxide_vm/src/vm/mod.rs,crates/oxide_emit/src/compile_ctx.rs")
+        );
+        assert_eq!(
+            frontmatter::get(&meta, "verified_at"),
+            Some(today_iso().as_str())
+        );
+        let (meta, _) = read_doc(cwd, "detail/204.md");
+        assert_eq!(frontmatter::get(&meta, "anchors"), Some(""));
+
+        // A second apply never overwrites existing anchors or the date.
+        let path = cwd.join(".w1mer/detail/1336.md");
+        let (mut meta, body) = frontmatter::read(&path).unwrap();
+        frontmatter::set(&mut meta, "anchors", "crates/kept.rs:keep");
+        frontmatter::set(&mut meta, "verified_at", "2020-01-01");
+        frontmatter::write(&path, &meta, &body).unwrap();
+        run_apply(cwd);
+        let (meta, _) = frontmatter::read(&path).unwrap();
+        assert_eq!(
+            frontmatter::get(&meta, "anchors"),
+            Some("crates/kept.rs:keep")
+        );
+        assert_eq!(frontmatter::get(&meta, "verified_at"), Some("2020-01-01"));
     }
 }
