@@ -37,6 +37,7 @@ init | install | doctor | build | orphans | staleness | sync | archive | artifac
 new | adopt | set | list | defer | re-rank | retitle
 batch-start | batch-end | ensure | role-join | status | next | brief
 show | commits | snapshot | cargo | gate | require
+roadmap trim
 ```
 
 Everything the Python CLI did, plus:
@@ -66,6 +67,7 @@ Everything the Python CLI did, plus:
 | `orphans [--series <type>] [--archive] [--json]` | Lists structurally dead documents: no edge from the doc to an open task (liveness propagates through `body_ref` edges, so a doc mentioned by a live doc survives). `--archive` packs them into `.w1mer/archive/gc_<date>.tar.zst` — verified readable before anything is deleted — removes them from the hot tree and rebuilds the graph. |
 | `staleness [--report\|--touched\|--touch <doc>] [--json]` | The verification lists against the make model (doc = goal, anchors = dependencies, `verified_at` = last verification): structural dead (the `orphans` verdict), anchor dead (anchor file gone or symbol no longer in the file), suspicious (anchors changed after `verified_at` and more than `staleness.batches` batch boundaries passed; docs with an empty `verified_at` count as 未赋锚 instead). `--touched` narrows to the docs the batch's `base..end` range touches — the reviewer's input; `--touch <doc>` stamps `verified_at` with the current HEAD short hash and commits the archive. |
 | `retitle [--check\|--apply] [--json]` | Migrates legacy series documents into the contract: `--check` lists missing frontmatter fields, titles over 80 characters or carrying process-noise words, and slug filenames (exit 1 when any remain); `--apply` completes the frontmatter (id/task/state by the `adopt` rules, title from the slug when missing, `anchors` cold-started from the body's `crates/...rs` references), renames files to pure ids, rewrites every ROADMAP/ROADMAP_ARCHIVE/doc-body reference by exact path string, rebuilds the graph and verifies zero reference loss — any loss rolls the whole migration back. |
+| `roadmap trim [--check\|--apply] [--json]` | Row-budget migration: `--check` counts Task cells over 80 characters, Effect cells over 240 and whole rows over 200 characters (exit 1 when any remain); `--apply` cuts each Task cell to its first sentence and moves the overflow under a `## 任务全文（trim 迁移）` section at the end of the document the row's Doc cell points at (a row whose Doc is missing or unresolvable keeps its full text), cuts Effect to its first sentence within 240 characters, rewrites the rows atomically, rebuilds the graph and verifies every moved text is findable in its target document. |
 
 ### MCP server tools
 

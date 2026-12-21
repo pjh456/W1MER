@@ -258,6 +258,11 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// ROADMAP row maintenance commands
+    Roadmap {
+        #[command(subcommand)]
+        cmd: RoadmapCmd,
+    },
     /// Rebuild .w1mer/doc_graph.json (the series INDEX files are retired)
     Build,
     /// List structurally dead documents (no edge to an open task)
@@ -334,6 +339,23 @@ enum Cmd {
 
 fn kind_of(raw: &str) -> Result<BatchType> {
     BatchType::parse(raw).ok_or_else(|| anyhow::anyhow!("--type must be main or sub, got '{raw}'"))
+}
+
+#[derive(Subcommand)]
+enum RoadmapCmd {
+    /// Shrink oversized Task/Effect cells; the task overflow moves into the
+    /// row's Doc document (`--check` reports, `--apply` migrates)
+    Trim {
+        /// Report violations and change nothing (the default)
+        #[arg(long)]
+        check: bool,
+        /// Trim the rows and append the overflow to the Doc files
+        #[arg(long)]
+        apply: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn parse_lines(raw: &str) -> Result<(usize, usize)> {
@@ -609,6 +631,19 @@ fn real_main() -> Result<i32> {
                 },
             )
         }
+        Cmd::Roadmap { cmd } => match cmd {
+            RoadmapCmd::Trim { check, apply, json } => {
+                return cmd::trim::run(
+                    &cwd,
+                    &schema,
+                    &cmd::trim::TrimArgs {
+                        check: *check,
+                        apply: *apply,
+                        json: *json,
+                    },
+                )
+            }
+        },
         Cmd::Build => cmd::build::run_build(&cwd, &schema)?,
         Cmd::Orphans {
             series,

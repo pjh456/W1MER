@@ -19,7 +19,7 @@ w1mer artifact-init              # scaffold .w1mer/artifact_registry.yaml (batch
 w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir DIR]
                                   [--dir DIR] [--dry-run] [--list]
                                  # copy embedded agents + put this binary on PATH
-w1mer new <type> [--parent <id>] [--title "..."] [--doc "..." (task)]
+w1mer new <type> [--parent <id>] [--title "..." (max 80 chars)] [--doc "..." (task)]
                                   [--slug <text>] [--domain <d> (perf)]
                                   [--section <s> (task: marker in ROADMAP.md;
                                   template: perf/bug/feature/infra/backlog)]
@@ -30,7 +30,7 @@ w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
                                   [--dry-run] [--no-build]
                                   # adopt one doc, or every unindexed doc in a dir
 w1mer doctor [--verbose] [--json] [--fix] # archive/install health; --fix repairs
-w1mer set <type> <id> --state <state> [--effect "..." (task rows)]
+w1mer set <type> <id> --state <state> [--effect "..." (task rows; max 240 chars)]
                                    [--section <s> (task: move the row across
                                     sections — re-prioritization)]
                                    [--register-if-missing (task)
@@ -65,6 +65,17 @@ w1mer retitle [--check|--apply] [--json]
                                    # words, and slug filenames; --apply completes the
                                    # frontmatter, renames files to pure ids, rewrites every
                                    # reference, rebuilds the graph and verifies zero loss
+w1mer roadmap trim [--check|--apply] [--json]
+                                   # row-budget migration: --check counts Task cells over
+                                   # 80 chars, Effect cells over 240 and whole rows over
+                                   # 200 (exit 1 when any remain); --apply cuts each Task
+                                   # cell to its first sentence and moves the overflow
+                                   # under a 「## 任务全文（trim 迁移）」 section at the end
+                                   # of the row's Doc file (a row whose Doc is missing or
+                                   # unresolvable keeps its full text), cuts Effect to its
+                                   # first sentence within 240 chars, rewrites the rows
+                                   # atomically, rebuilds the graph and verifies every
+                                   # moved text is findable in its target document
 w1mer build                      # rebuild .w1mer/doc_graph.json (INDEX files retired)
 w1mer orphans [--series <type>] [--archive] [--json]
                                    # structurally dead docs (no edge to an open task);
@@ -175,6 +186,14 @@ backticked symbol on the same line carried along) with `verified_at` stamped
 the day of the assignment, files are renamed to pure ids, every reference in
 ROADMAP/ROADMAP_ARCHIVE/doc bodies is rewritten by exact path string, and the
 rebuilt graph must lose no reference or the whole migration rolls back.
+
+`w1mer roadmap trim` is the row-budget counterpart on the ROADMAP side: the
+Task cell keeps the conclusion sentence only (at most 80 characters) and the
+overflow moves under a `## 任务全文（trim 迁移）` section at the end of the
+document the row's Doc cell points at; a row whose Doc is missing or
+unresolvable keeps its full text. The Effect cell is cut to its first sentence
+within 240 characters. The write side enforces the same budgets: `new --title`
+rejects over 80 characters and `set task --effect` rejects over 240.
 
 Batch state (`batch-start` / `batch-end` / `ensure` / `role-join` / `show` /
 `status`) lives in `.w1mer/STATE.json` — a per-task ledger of base/end commits,
