@@ -1,5 +1,7 @@
 # W1MER
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/pjh456/W1MER/blob/main/LICENSE)
+
 *Only one Writer, Many Explorers Read*
 
 [English](../README.md) | **中文**
