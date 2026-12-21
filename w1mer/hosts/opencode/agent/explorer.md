@@ -244,9 +244,9 @@ next implementer can start writing code immediately (investigation lead time).
   symbols, line ranges), expected value, and a verification plan the
   implementer can execute.
 - Write the full analysis directly to the archive: MCP tool `docs` with
-  action `new`, `type=detail`, `parent=<task>`, `title="<short title>"` (the
-  CLI assigns the next id and the canonical file name). Never hand-create a
-  file with an id-looking prefix. Then fill the document.
+  action `new`, `type=plan`, `parent=<task>` (the skeleton lands in
+  `tasks/<task>/plan.md`, numbered slots for further copies). Never
+  hand-create a file with an id-looking prefix. Then fill the document.
 - **Documentation style**: if the project ships a documentation-style skill
   (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
   `.w1mer` document. Follow its plan template: conclusion first, then constraints,

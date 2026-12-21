@@ -613,20 +613,20 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
     }
 
     // 7. CHANGES.md backlog: too many un-compacted lines means sync never ran.
-    let changes = root.join("detail").join("CHANGES.md");
+    let changes = crate::cmd::codebase::changes_path(&root);
     if let Ok(text) = std::fs::read_to_string(&changes) {
         let deltas = crate::cmd::codebase::parse_deltas(&text);
         let lines = text.lines().count();
         if deltas.len() > 50 {
             report.warn(format!(
-                "detail/CHANGES.md has {} un-compacted delta(s); run `w1mer sync --apply`",
+                "CHANGES.md has {} un-compacted delta(s); run `w1mer sync --apply`",
                 deltas.len()
             ));
         } else if lines > 300 {
             report.warn(format!(
-                "detail/CHANGES.md is {lines} lines but holds only {} delta bullet(s); \
+                "CHANGES.md is {lines} lines but holds only {} delta bullet(s); \
                  only `## Deltas` bullets are compacted, so prose there is dead weight \
-                 (move it to review/ or results/)",
+                 (move it to a task-side document)",
                 deltas.len()
             ));
         }

@@ -88,6 +88,18 @@ fn all_docs(cwd: &Path, schema: &Schema) -> Result<Vec<DocRow>> {
             });
         }
     }
+    // Task-side documents: the slot files carry the same frontmatter
+    // contract when they have one, so they join the staleness scan.
+    for sc in crate::cmd::sidecar::walk_all(cwd) {
+        let meta = frontmatter::read_meta(&sc.path)?;
+        out.push(DocRow {
+            rel: sc.rel,
+            anchors: frontmatter::get(&meta, "anchors").unwrap_or("").to_string(),
+            verified_at: frontmatter::get(&meta, "verified_at")
+                .unwrap_or("")
+                .to_string(),
+        });
+    }
     Ok(out)
 }
 

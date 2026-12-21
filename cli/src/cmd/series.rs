@@ -106,9 +106,15 @@ pub fn doc_cell_exists(cwd: &Path, schema: &Schema, cell: &str) -> bool {
 
 /// Relative path (under `.w1mer/`) of a task's review doc, plus existence.
 ///
-/// The review type owns its directory, id and filename pattern; without one,
-/// the built-in `review/R_{roadmap}.md` layout is used.
+/// The task-side slot (`tasks/<task>/review.md`) wins when it exists — the
+/// series retirement moved the reviews there. Without one, the review type
+/// owns its directory, id and filename pattern; failing that, the built-in
+/// `review/R_{roadmap}.md` layout is used.
 pub fn review_doc_for(cwd: &Path, schema: &Schema, task_id: &str) -> (String, bool) {
+    let side_rel = format!("tasks/{}/review.md", task_id.replace('.', "/"));
+    if cwd.join(PLANNING_DIR).join(&side_rel).exists() {
+        return (side_rel, true);
+    }
     let (dir, file) = match schema.types.get("review") {
         Some(tdef) => {
             let roadmap = task_id.replace('.', "_");

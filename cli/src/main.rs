@@ -264,6 +264,30 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Retire the series directories into the task tree: `--plan` prints
+    /// the doc -> target mapping, `--apply` moves, rewrites references and
+    /// prunes the emptied dirs (no build, no commit — the orchestrator
+    /// closes the wave)
+    Relocate {
+        /// Print the mapping table; change nothing
+        #[arg(long)]
+        plan: bool,
+        /// Move the docs, rewrite references, prune empty series dirs
+        #[arg(long)]
+        apply: bool,
+        /// Restrict to one series type
+        #[arg(long = "series")]
+        series: Option<String>,
+        /// Explicit source path (repeatable)
+        #[arg(long = "doc")]
+        docs: Vec<String>,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+        /// Move ambiguous docs to their lowest task id instead of skipping
+        #[arg(long = "no-verify")]
+        no_verify: bool,
+    },
     /// Task tree maintenance commands
     Roadmap {
         #[command(subcommand)]
@@ -662,6 +686,25 @@ fn real_main() -> Result<i32> {
                 },
             )
         }
+        Cmd::Relocate {
+            plan,
+            apply,
+            series,
+            docs,
+            json,
+            no_verify,
+        } => cmd::relocate::run(
+            &cwd,
+            &schema,
+            &cmd::relocate::RelocateArgs {
+                plan: *plan,
+                apply: *apply,
+                series: series.as_deref(),
+                docs: docs.iter().map(String::as_str).collect(),
+                json: *json,
+                no_verify: *no_verify,
+            },
+        )?,
         Cmd::Roadmap { cmd } => match cmd {
             RoadmapCmd::Trim { check, apply, json } => {
                 return cmd::trim::run(

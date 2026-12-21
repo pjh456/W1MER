@@ -74,6 +74,16 @@ w1mer retitle [--check|--apply] [--json]
                                    # words, and slug filenames; --apply completes the
                                    # frontmatter, renames files to pure ids, rewrites every
                                    # reference, rebuilds the graph and verifies zero loss
+w1mer relocate --plan [--series <s>] [--doc <path>] [--json]
+                                   # the series-retirement construction drawing: one row
+                                   # per doc with current path, owning task (doc fields
+                                   # first, frontmatter task second, body mentions as
+                                   # fallback), target path or .w1mer/docs/ residual
+w1mer relocate --apply [--series <s>] [--doc <path>] [--no-verify]
+                                   # move the docs, rewrite the task doc fields and every
+                                   # doc-to-doc reference, prune the emptied series dirs;
+                                   # ambiguous docs are skipped unless --no-verify; no
+                                   # build, no commit — the orchestrator closes the wave
 w1mer roadmap trim [--check|--apply] [--json]
                                    # row-budget migration: --check counts Task cells over
                                    # 80 chars, Effect cells over 240 and whole rows over
@@ -298,7 +308,8 @@ be inferred stays empty and `adopt` warns about it.
 `w1mer build` scans the content files and writes `.w1mer/doc_graph.json`;
 the series INDEX files are retired. Nodes are tasks (the `task.toml` files
 of `tasks/`) and
-documents (every series entry); edges carry a `via` naming their source:
+documents (every series entry plus the task-side `plan.md` / `review.md` /
+`results.md` slot files); edges carry a `via` naming their source:
 
 | `via` | Edge | Source |
 |---|---|---|
@@ -306,6 +317,11 @@ documents (every series entry); edges carry a `via` naming their source:
 | `task_parent` | task → task | the task tree's directory hierarchy (path prefix) |
 | `frontmatter_task` | doc → task | the document's frontmatter `task` field |
 | `body_ref` | doc → doc | the document's body mentions another document's path |
+| `task_sidecar` | doc → task | a task-side document lives in its task's directory |
+
+The graph also carries a `domains` view: the `results.md` slot files grouped
+by their task's section — the domain log the retired `results/` series used
+to keep by hand.
 
 `tasks_archive/` trees and cold archives (tarballs) are not edge sources.
 Content is the source of truth — the graph is rebuilt from it on every

@@ -40,7 +40,7 @@ pub static TEMPLATES: &[Asset] = &[
     tpl!("w1mer/codebase/INDEX.md"),
     tpl!("w1mer/codebase/STACK.md"),
     tpl!("w1mer/codebase/STRUCTURE.md"),
-    tpl!("w1mer/detail/CHANGES.md"),
+    tpl!("w1mer/CHANGES.md"),
 ];
 
 /// `(host, relative path inside the host's agent dir, bytes)`.

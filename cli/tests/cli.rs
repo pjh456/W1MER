@@ -1507,11 +1507,11 @@ fn doctor_fix_closes_zombie_state_entries() {
 fn delta_command_appends_and_dedupes() {
     let f = Fixture::new();
     f.ok(&["delta", "-m", "gc", "contract moved"]);
-    let changes = f.read(".w1mer/detail/CHANGES.md");
+    let changes = f.read(".w1mer/CHANGES.md");
     assert!(changes.contains("- [gc] contract moved"), "{changes}");
     assert!(!changes.contains("- (empty)"), "{changes}");
     f.ok(&["delta", "-m", "gc", "contract moved"]);
-    let again = f.read(".w1mer/detail/CHANGES.md");
+    let again = f.read(".w1mer/CHANGES.md");
     assert_eq!(again.matches("contract moved").count(), 1, "{again}");
 }
 
@@ -1527,14 +1527,14 @@ fn sync_clears_deltas_after_applying() {
     let patched = format!("{}\n| oxide_x | oxide_x.md | - | test |\n", idx.trim_end());
     std::fs::write(f.path().join(".w1mer/codebase/INDEX.md"), patched).unwrap();
     f.write(
-        ".w1mer/detail/CHANGES.md",
+        ".w1mer/CHANGES.md",
         "---\nid: CHANGES\ntitle: changes\nstate: active\n---\n\n# Recent Changes\n\n## Deltas\n\n- [oxide_x] contract moved\n\n## Notes\n\nkeep me\n",
     );
     let dry = f.ok(&["sync"]);
     assert!(dry.contains("-> oxide_x.md"));
     assert!(dry.contains("contract moved"));
     f.ok(&["sync", "--apply"]);
-    let changes = f.read(".w1mer/detail/CHANGES.md");
+    let changes = f.read(".w1mer/CHANGES.md");
     assert!(!changes.contains("contract moved"), "{changes}");
     assert!(changes.contains("- (empty)"));
     assert!(changes.contains("keep me"));
@@ -1560,7 +1560,7 @@ fn sync_apply_preflight_does_not_mutate_valid_modules() {
     );
     std::fs::write(f.path().join(".w1mer/codebase/INDEX.md"), patched).unwrap();
     f.write(
-        ".w1mer/detail/CHANGES.md",
+        ".w1mer/CHANGES.md",
         "---\nid: CHANGES\ntitle: changes\nstate: active\n---\n\n# Recent Changes\n\n## Deltas\n\n- [good] first delta\n- [gone] second delta\n\n## Notes\n\nkeep me\n",
     );
 
@@ -1571,7 +1571,7 @@ fn sync_apply_preflight_does_not_mutate_valid_modules() {
         !doc.contains("## Compact"),
         "valid module was mutated:\n{doc}"
     );
-    let changes = f.read(".w1mer/detail/CHANGES.md");
+    let changes = f.read(".w1mer/CHANGES.md");
     assert!(changes.contains("- [good] first delta"), "{changes}");
     assert!(changes.contains("- [gone] second delta"), "{changes}");
     assert!(!changes.contains("- (empty)"), "{changes}");

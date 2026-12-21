@@ -2,15 +2,19 @@
 //!
 //! The series INDEX files are retired: humans read the archive through the
 //! CLI (`list`/`brief`/`show`), scripts read the graph. Nodes are tasks and
-//! documents; edges come from four sources:
+//! documents; edges come from five sources:
 //!
 //! - `roadmap_doc` — a task's `doc` field resolves to a document.
 //! - `frontmatter_task` — a document's frontmatter `task` field.
 //! - `body_ref` — a document's body mentions another document's path.
 //! - `task_parent` — the task tree's directory hierarchy (path prefix).
+//! - `task_sidecar` — a task-side document (`plan.md`/`review.md`/
+//!   `results.md` inside a task directory) belongs to that task by location.
 //!
 //! `tasks_archive/` and cold archives (tarballs) are not edge sources:
 //! only the live `tasks/` tree and the live series directories are scanned.
+//! The graph also carries a `domains` view: the `results.md` sidecars
+//! grouped by their task's section.
 
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +22,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use super::series::{collect_files, doc_token_candidates};
+use crate::cmd::sidecar;
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::tasks;
@@ -100,6 +105,45 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, 
         }
     }
 
+    // Task-side documents: slot files inside the task directories are doc
+    // nodes too; they belong to their task by location (`task_sidecar`).
+    let mut sidecars: Vec<sidecar::Sidecar> = Vec::new();
+    for sc in sidecar::walk_all(cwd) {
+        let (meta, body) = frontmatter::read(&sc.path)?;
+        let key = format!("doc:{}", sc.rel);
+        let id = frontmatter::get(&meta, "id")
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                sc.path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(sc.role)
+                    .to_string()
+            });
+        let node = serde_json::json!({
+            "kind": "doc",
+            "id": id,
+            "type": sc.role,
+            "path": format!("{PLANNING_DIR}/{}", sc.rel),
+            "title": frontmatter::get(&meta, "title").unwrap_or(""),
+            "state": frontmatter::get(&meta, "state").unwrap_or(""),
+        });
+        doc_nodes.insert(key.clone(), node);
+        by_rel.insert(sc.rel.clone(), key.clone());
+        if let Some(file) = sc.path.file_name().and_then(|n| n.to_str()) {
+            by_file
+                .entry(file.to_string())
+                .or_default()
+                .push(key.clone());
+        }
+        docs.push((
+            key,
+            frontmatter::get(&meta, "task").unwrap_or("").to_string(),
+            body,
+        ));
+        sidecars.push(sc);
+    }
+
     // Task nodes come from the live task tree; a frontmatter `task` that
     // names an absent task still gets a node so the edge resolves. The
     // parent/child edges follow the directory hierarchy, not the dotted id.
@@ -108,6 +152,15 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, 
     let mut task_ids: BTreeSet<String> = task_files.iter().map(|f| f.id.clone()).collect();
 
     let mut edges: BTreeSet<(String, String, String)> = BTreeSet::new();
+
+    // Edge source 0b: a task-side document belongs to its task by location.
+    for sc in &sidecars {
+        edges.insert((
+            "task_sidecar".into(),
+            format!("doc:{}", sc.rel),
+            format!("task:{}", sc.task),
+        ));
+    }
 
     // Edge source 0: the task tree's path hierarchy (archived trees are not
     // a source).
@@ -185,10 +238,28 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, 
         .iter()
         .map(|(via, from, to)| serde_json::json!({"via": via, "from": from, "to": to}))
         .collect();
+    // The domains view: the results sidecars grouped by their task's
+    // section — the domain log the retired `results/` series used to keep.
+    let section_of: BTreeMap<&str, &str> = all_tasks
+        .iter()
+        .map(|t| (t.id.as_str(), t.section.as_str()))
+        .collect();
+    let mut domains: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for sc in &sidecars {
+        if sc.role == "results" {
+            let section = section_of
+                .get(sc.task.as_str())
+                .copied()
+                .unwrap_or("")
+                .to_string();
+            domains.entry(section).or_default().push(sc.rel.clone());
+        }
+    }
     let graph = serde_json::json!({
         "version": 1,
         "nodes": nodes,
         "edges": edge_list,
+        "domains": domains,
     });
     write_atomic(
         &root.join(GRAPH_NAME),
@@ -212,7 +283,7 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, 
 
 /// `.md` path tokens in a document body (Unicode-aware, so CJK file names
 /// survive). Resolution against the real doc set happens in the caller.
-fn body_md_tokens(body: &str) -> Vec<String> {
+pub(crate) fn body_md_tokens(body: &str) -> Vec<String> {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::Regex::new(r"[\w./-]+\.md").unwrap());
     re.find_iter(body).map(|m| m.as_str().to_string()).collect()

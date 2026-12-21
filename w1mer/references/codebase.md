@@ -36,17 +36,20 @@ splits into a cheap global prefix + per-module docs.
 - Module docs are generated **one mapper per module** (map-reduce), so a
   mapper never reads the whole codebase.
 
-### Dynamic layer — `.w1mer/detail/`
+### Dynamic layer — task directories & `.w1mer/CHANGES.md`
 
-A separate series directory following the detail-files pattern (pure-id
-filenames; read via `w1mer list`, graph in `.w1mer/doc_graph.json`), managed
-by the CLI (`w1mer new detail`). Holds everything too volatile for the
-stable layer: recent changes, field-level deep dives, concerns/known debt,
-architecture-impact deltas.
+The volatile material lives beside the tasks it belongs to: task-side
+documents in `tasks/<task>/` (`plan.md` analysis cards, `review.md` review
+conclusions, `results.md` outcome logs; read via `w1mer list` / `show`,
+graph in `.w1mer/doc_graph.json`), created by `w1mer new plan|review|results
+--parent <task>`. The old `detail/` series directory is retired by
+`w1mer relocate`. Holds everything too volatile for the stable layer:
+recent changes, field-level deep dives, concerns/known debt.
 
 - Never inserted into the stable prefix — read on demand via the CLI.
-- `CHANGES.md` is the changelog where reviewers record architecture-impact
-  deltas during main batches.
+- `CHANGES.md` (at the `.w1mer/` root since the series retirement) is the
+  changelog where reviewers record architecture-impact deltas during main
+  batches.
 
 ## Context discipline
 
@@ -72,7 +75,7 @@ architecture-impact deltas.
 ## Compact flow
 
 ```
-reviewer notes ── accumulate in detail/CHANGES.md ── compact ──> codebase/<module>.md
+reviewer notes ── accumulate in CHANGES.md ── compact ──> codebase/<module>.md
                                            ^                        |
                                            └──── changelog cleared ─┘
 ```

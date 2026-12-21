@@ -58,8 +58,8 @@ code only** — never working-tree half-done work.
   existing call contracts, test expectations, spec semantics. `git diff` only
   locates the change; for each change ask: *"if this were wrong, who would
   notice — can existing tests catch it?"*
-- Write your review to `.w1mer/review/` (MCP tool `docs` action `new` with
-  `type=review`, `parent=<task>`, or edit the existing `R_<task>.md`), then
+- Write your review to the task's directory: `tasks/<task>/review.md` (MCP
+  tool `docs` action `new` with `type=review`, `parent=<task>`), then
   close the loop with the MCP tool `task`: action `set` with
   `state=reviewed` when clean, or `state=issue` and register each follow-up
   with action `new`, `parent=<prev-task>`, `title="..."`. Never hand-edit

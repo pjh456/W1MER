@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod migrate;
 pub mod new;
 pub mod orphans;
+pub mod relocate;
 pub mod retitle;
 pub mod roadmap_cmds;
 pub mod scheduler;

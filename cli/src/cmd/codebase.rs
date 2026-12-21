@@ -6,7 +6,7 @@
 
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::frontmatter;
 use crate::git::Git;
@@ -14,12 +14,22 @@ use crate::schema::Schema;
 use crate::util::{today_iso, write_atomic, PLANNING_DIR};
 use crate::wstore;
 
+/// The delta log path: `.w1mer/CHANGES.md` since the series retirement,
+/// with the legacy `detail/CHANGES.md` as fallback for unmigrated archives.
+pub(crate) fn changes_path(root: &Path) -> PathBuf {
+    let moved = root.join("CHANGES.md");
+    if moved.exists() {
+        return moved;
+    }
+    root.join("detail").join("CHANGES.md")
+}
+
 pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<()> {
     let _ = schema;
     let root = cwd.join(PLANNING_DIR);
-    let changes = root.join("detail").join("CHANGES.md");
+    let changes = changes_path(&root);
     if !changes.exists() {
-        bail!(".w1mer/detail/CHANGES.md missing (run 'w1mer init')");
+        bail!(".w1mer/CHANGES.md missing (run 'w1mer init')");
     }
     let _guard = crate::state::lock(cwd)?;
     let (meta, body) = frontmatter::read(&changes)?;
@@ -33,7 +43,7 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<
                 )?
             );
         } else {
-            println!("no deltas in detail/CHANGES.md");
+            println!("no deltas in CHANGES.md");
         }
         return Ok(());
     }
@@ -125,7 +135,7 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<
             }))?
         );
     } else {
-        println!("cleared detail/CHANGES.md");
+        println!("cleared CHANGES.md");
         println!("codebase/INDEX.md last_sync -> {stamp}");
     }
     Ok(())
@@ -185,9 +195,10 @@ fn delta_tag_re() -> &'static regex::Regex {
 /// single command.
 pub fn run_delta(cwd: &Path, schema: &Schema, module: Option<&str>, text: &str) -> Result<()> {
     let _ = schema;
-    let path = cwd.join(PLANNING_DIR).join("detail").join("CHANGES.md");
+    let root = cwd.join(PLANNING_DIR);
+    let path = changes_path(&root);
     if !path.exists() {
-        bail!(".w1mer/detail/CHANGES.md missing (run 'w1mer init')");
+        bail!(".w1mer/CHANGES.md missing (run 'w1mer init')");
     }
     let _guard = crate::state::lock(cwd)?;
     let (meta, body) = frontmatter::read(&path)?;
