@@ -48,6 +48,7 @@ Everything the Python CLI did, plus:
 | `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
 | `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
 | `show --files / --all-files / --lines / show_exclude` | Protects the reviewer's read budget: lists changed paths, hides lockfiles/generated blobs by default (`--all-files` to see them), and slices a file to `A:B`. |
+| `show --brief` | Three-line batch summary: task + title, state + the first Effect sentence (cut at 120 characters), and the `base..end` commit count. The skim form of `show` for reviewers going through many tasks. |
 | `commits` | Lists every commit in `base..end`, including hook-generated ones. |
 | `delta -m <module> "..."` | Appends one architecture-impact delta to `CHANGES.md` with the correct bullet format, placement and de-duplication. |
 | `set task` ancestor sync | Closing the last open child closes its ancestors (`reviewed` if the whole subtree is reviewed, else `done`); reopening a child reopens closed ancestors. Effect cells get a one-line note. `--no-auto-parent` disables it. |

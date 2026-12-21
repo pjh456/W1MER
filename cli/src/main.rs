@@ -119,6 +119,9 @@ enum Cmd {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+        /// Three-line summary: task + title, state + first Effect sentence, commit count
+        #[arg(long)]
+        brief: bool,
     },
     /// List the commits in a finished batch
     Commits {
@@ -389,6 +392,7 @@ fn real_main() -> Result<i32> {
             lines,
             all_files,
             json,
+            brief,
         } => {
             if !matches!(at.as_str(), "base" | "end") {
                 bail!("--at must be base or end");
@@ -406,6 +410,7 @@ fn real_main() -> Result<i32> {
                     lines,
                     all_files: *all_files,
                     json: *json,
+                    brief: *brief,
                 },
             )?
         }

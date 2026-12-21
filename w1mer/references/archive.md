@@ -37,8 +37,10 @@ w1mer batch-end <task> [--allow-dirty] [--skip-gates]
 w1mer ensure <task> [--type main|sub]        # idempotent batch-start (subagent startup)
 w1mer role-join <task> <role>                # record role liveness
 w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
-                                                 [--lines A:B] [--json]
+                                                 [--lines A:B] [--json] [--brief]
                                    # falls back to STATE_ARCHIVE.json for old tasks
+                                   # --brief: 3 lines (task+title, state+first
+                                   # effect sentence, base..end commit count)
 w1mer commits <task> [--json]                # commits in base..end (archive-aware)
 w1mer next [--json]                          # main table, or sub target+batch id
 w1mer brief                                # status card for sub-agent startup:
@@ -79,11 +81,13 @@ registered first (state `todo`, then the given `--state`/`--effect` applied),
 so a reviewer can append a follow-up sub-id in one call. Other types are
 per-entry files.
 
-`list` shows task rows in pick order (section order → defer desc → id; the
-top open row is marked `*` = the next pick). It filters task rows by state:
-default shows `todo` + `issue` (the active work); `--all` shows all four;
-`--todo/--done/--issue/--reviewed` show exactly the selected states
-(combinable). This keeps long ROADMAPs cheap to read.
+`list` shows task rows in pick order (section order → defer desc → id). The
+default line is the budget form: id, state, and a 60-character title;
+`--full` adds the star marker (the next pick), the defer column and
+untruncated titles; `--id <id>` prints one full row (archived rows included).
+It filters task rows by state: default shows `todo` + `issue` (the active
+work); `--all` shows all four; `--todo/--done/--issue/--reviewed` show exactly
+the selected states (combinable). This keeps long ROADMAPs cheap to read.
 
 ### Adopting legacy documents
 

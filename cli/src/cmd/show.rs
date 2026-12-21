@@ -21,6 +21,7 @@ pub struct ShowArgs<'a> {
     pub lines: Option<(usize, usize)>,
     pub all_files: bool,
     pub json: bool,
+    pub brief: bool,
 }
 
 pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> {
@@ -90,6 +91,11 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
                 }
             }
         }
+        return Ok(());
+    }
+
+    if args.brief {
+        print_brief(cwd, &git, args, &base, end.as_deref())?;
         return Ok(());
     }
 
@@ -163,6 +169,66 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
         print!("{diff}");
     }
     Ok(())
+}
+
+/// Three-line summary of a batch: task + title, state + first Effect
+/// sentence, and the `base..end` commit count.
+///
+/// Title/state/effect come from the ROADMAP row (archive included); a task
+/// without a row still reports its ledger facts.
+fn print_brief(
+    cwd: &Path,
+    git: &Git<'_>,
+    args: &ShowArgs<'_>,
+    base: &str,
+    end: Option<&str>,
+) -> Result<()> {
+    let row = crate::cmd::list::task_row(cwd, args.task);
+    let title = row
+        .as_ref()
+        .map(|r| r.title().to_string())
+        .unwrap_or_else(|| "—".to_string());
+    let state = row
+        .as_ref()
+        .map(|r| r.status().to_string())
+        .unwrap_or_else(|| "—".to_string());
+    let effect = row.map(|r| r.cells[4].clone()).unwrap_or_default();
+    let commits = match end {
+        Some(e) => git.log_oneline(base, e)?.lines().count(),
+        None => 0,
+    };
+    let first = first_sentence(&effect);
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "task": args.task,
+                "title": title,
+                "state": state,
+                "effect_first_sentence": first,
+                "commits": commits,
+            }))?
+        );
+        return Ok(());
+    }
+    println!("{}  {}", args.task, title);
+    if first.is_empty() {
+        println!("{state}");
+    } else {
+        println!("{state}  {first}");
+    }
+    match end {
+        Some(e) => println!("{commits} commits in {}..{}", git.short(base), git.short(e)),
+        None => println!("{commits} commits in {}..- (in progress)", git.short(base)),
+    }
+    Ok(())
+}
+
+/// The first sentence of an Effect cell: up to the first `。`, cut at 120
+/// characters. An empty cell yields an empty string.
+fn first_sentence(effect: &str) -> String {
+    let head = effect.split('。').next().unwrap_or(effect).trim();
+    crate::util::truncate_chars(head, 120)
 }
 
 pub fn run_commits(cwd: &Path, task: &str, json: bool) -> Result<()> {

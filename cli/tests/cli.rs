@@ -188,7 +188,14 @@ fn brief_is_a_self_contained_status_card() {
     // 12 open tasks spread over two sections.
     for i in 0..12 {
         let section = if i % 2 == 0 { "perf" } else { "bug" };
-        f.ok(&["new", "task", "--section", section, "--title", &format!("任务{i}")]);
+        f.ok(&[
+            "new",
+            "task",
+            "--section",
+            section,
+            "--title",
+            &format!("任务{i}"),
+        ]);
     }
     f.ok(&["batch-start", "01"]);
     f.ok(&["role-join", "01", "reviewer"]);
@@ -220,6 +227,49 @@ fn brief_includes_the_ci_push_counter_when_present() {
     assert!(out.contains("current: none"), "{out}");
     assert!(out.contains("batches_since_push: 3"), "{out}");
     assert!(out.contains("last_push: abc1234"), "{out}");
+}
+
+#[test]
+fn show_brief_is_three_lines() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "修字符串"]);
+    f.ok(&["batch-start", "01"]);
+
+    // An in-progress batch still summarizes (no end yet).
+    let mid = f.ok(&["show", "01", "--brief"]);
+    assert!(mid.contains("(in progress)"), "{mid}");
+
+    f.ok(&["role-join", "01", "reviewer"]);
+    f.ok(&["role-join", "01", "implementer"]);
+    f.ok(&["role-join", "01", "explorer"]);
+    f.write("a.txt", "one\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "fix: 修字符串"]);
+    f.ok(&["batch-end", "01"]);
+    f.ok(&[
+        "set",
+        "task",
+        "01",
+        "--state",
+        "done",
+        "--effect",
+        "修好了。后面还有很长的内容",
+    ]);
+
+    let out = f.ok(&["show", "01", "--brief"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert!(
+        lines[0].starts_with("01") && lines[0].contains("修字符串"),
+        "{out}"
+    );
+    // The first sentence stops at the first `。`.
+    assert!(
+        lines[1].starts_with("done") && lines[1].contains("修好了"),
+        "{out}"
+    );
+    assert!(!lines[1].contains("后面"), "{out}");
+    assert!(lines[2].starts_with("1 commits"), "{out}");
 }
 
 #[test]
