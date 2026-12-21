@@ -21,3 +21,4 @@ pub mod series;
 pub mod set;
 pub mod show;
 pub mod snapshot;
+pub mod staleness;

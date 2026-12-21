@@ -33,6 +33,10 @@ pub struct Schema {
     /// Minimum CLI version this archive/skill pair requires.
     #[serde(default)]
     pub min_cli: Option<String>,
+    /// `staleness` tuning: how many batch boundaries may pass before a doc
+    /// whose anchors changed counts as suspicious.
+    #[serde(default)]
+    pub staleness: StalenessCfg,
     /// Unknown keys are preserved on read (forward compatibility).
     #[serde(flatten)]
     #[allow(dead_code)]
@@ -45,6 +49,25 @@ pub struct Gates {
     pub batch_start: Vec<String>,
     #[serde(default)]
     pub batch_end: Vec<String>,
+}
+
+/// `staleness:` block of schema.yaml; the batch-count threshold defaults to 3.
+#[derive(Debug, Deserialize)]
+pub struct StalenessCfg {
+    #[serde(default = "default_staleness_batches")]
+    pub batches: usize,
+}
+
+fn default_staleness_batches() -> usize {
+    3
+}
+
+impl Default for StalenessCfg {
+    fn default() -> Self {
+        Self {
+            batches: default_staleness_batches(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Clone, Default)]

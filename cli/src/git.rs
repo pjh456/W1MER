@@ -32,7 +32,7 @@ impl<'a> Git<'a> {
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
     }
 
-    fn run_owned(&self, args: &[String]) -> Result<String> {
+    pub(crate) fn run_owned(&self, args: &[String]) -> Result<String> {
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         self.run(&refs)
     }

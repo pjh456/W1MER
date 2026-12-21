@@ -1982,6 +1982,109 @@ fn orphans_lists_json_and_archives() {
     assert_eq!(names, vec!["detail/02.md", "detail/03.md"]);
 }
 
+#[test]
+fn staleness_reports_touched_and_touches() {
+    let f = Fixture::new();
+    f.write("crates/demo/src/lib.rs", "pub fn keep() {}\n");
+    f.write("crates/demo/src/gone.rs", "pub fn vanishing() {}\n");
+    f.git(&["add", "crates"]);
+    f.git(&["commit", "-qm", "sources"]);
+
+    // Four batches: four `batch-start:` boundaries in the nested repo.
+    for task in ["01", "02", "03", "04"] {
+        let title = format!("任务{task}");
+        f.ok(&["new", "task", "--title", title.as_str()]);
+        full_batch(&f, task, "main");
+    }
+    // 01: anchors fine, verified in the future -> untouched.
+    f.write(
+        ".w1mer/detail/01.md",
+        "---\nid: '01'\ntask: '04'\nstate: active\ntitle: 未动\nanchors: crates/demo/src/lib.rs\nverified_at: '2099-01-01'\n---\n# 未动\n",
+    );
+    // 02: anchor file deleted; 03: symbol gone; 04: suspicious; 05: 未赋锚.
+    // The two anchor-dead docs carry an old verified_at so doctor's batch
+    // backstop sees them as unprocessed.
+    f.write(
+        ".w1mer/detail/02.md",
+        "---\nid: '02'\ntask: ''\nstate: active\ntitle: 锚死\nanchors: crates/demo/src/gone.rs\nverified_at: '2020-01-01'\n---\n# 锚死\n",
+    );
+    f.write(
+        ".w1mer/detail/03.md",
+        "---\nid: '03'\ntask: ''\nstate: active\ntitle: 符号死\nanchors: crates/demo/src/lib.rs:vapor\nverified_at: '2020-01-01'\n---\n# 符号死\n",
+    );
+    f.write(
+        ".w1mer/detail/04.md",
+        "---\nid: '04'\ntask: '04'\nstate: active\ntitle: 可疑\nanchors: crates/demo/src/lib.rs\nverified_at: '2020-01-01'\n---\n# 可疑\n",
+    );
+    f.write(
+        ".w1mer/detail/05.md",
+        "---\nid: '05'\ntask: ''\nstate: active\ntitle: 未赋锚\nanchors: ''\nverified_at: ''\n---\n# 未赋锚\n",
+    );
+    std::fs::remove_file(f.path().join("crates/demo/src/gone.rs")).unwrap();
+    f.git(&["add", "crates"]);
+    f.git(&["commit", "-qm", "drop gone.rs"]);
+    f.ok(&["build"]);
+
+    let out = f.ok(&["staleness", "--report"]);
+    assert!(
+        out.contains("3 structural dead, 2 anchor dead, 1 suspicious, 1 unanchored"),
+        "{out}"
+    );
+    assert!(out.contains("detail/02.md"), "{out}");
+    assert!(out.contains("detail/03.md"), "{out}");
+    assert!(out.contains("detail/04.md"), "{out}");
+    assert!(!out.contains("detail/01.md"), "{out}");
+
+    let v: serde_json::Value =
+        serde_json::from_str(&f.ok(&["staleness", "--report", "--json"])).unwrap();
+    assert_eq!(v["structural_dead"].as_array().unwrap().len(), 3);
+    assert_eq!(v["anchor_dead"].as_array().unwrap().len(), 2);
+    assert_eq!(v["suspicious"].as_array().unwrap().len(), 1);
+    assert_eq!(v["unanchored"].as_array().unwrap().len(), 1);
+    assert_eq!(v["threshold"], 3);
+
+    // doctor's backstop: the two anchor-dead docs are older than 3 batches.
+    let doc = f.ok(&["doctor"]);
+    assert!(
+        doc.contains("anchor-dead doc(s) older than 3 batches"),
+        "{doc}"
+    );
+
+    // --touched: batch 04 is the most recently ended one; its range covers
+    // the lib.rs change. Docs 01/03/04 anchor lib.rs and appear; doc 05 has
+    // no anchors and stays out.
+    f.write(
+        "crates/demo/src/lib.rs",
+        "pub fn keep() {}\npub fn added() {}\n",
+    );
+    f.git(&["add", "crates"]);
+    f.git(&["commit", "-qm", "change lib"]);
+    full_batch(&f, "05", "main"); // closes 04: end = the lib.rs change
+
+    let out = f.ok(&["staleness", "--touched"]);
+    assert!(out.contains("detail/01.md"), "{out}");
+    assert!(out.contains("crates/demo/src/lib.rs"), "{out}");
+    assert!(!out.contains("detail/05.md"), "{out}"); // 未赋锚 has no anchors
+
+    // --touch stamps the HEAD short hash and commits the nested repo.
+    f.ok(&["staleness", "--touch", "detail/01.md"]);
+    let head = {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(f.path())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .chars()
+            .take(7)
+            .collect::<String>()
+    };
+    let card = f.read(".w1mer/detail/01.md");
+    assert!(card.contains(&format!("verified_at: {head}")), "{card}");
+    assert!(f.w1mer_log().contains("staleness: touch detail/01.md"));
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());

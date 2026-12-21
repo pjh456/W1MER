@@ -33,7 +33,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 ## Commands
 
 ```
-init | install | doctor | build | orphans | sync | archive | artifact-init | mcp
+init | install | doctor | build | orphans | staleness | sync | archive | artifact-init | mcp
 new | adopt | set | list | defer | re-rank | retitle
 batch-start | batch-end | ensure | role-join | status | next | brief
 show | commits | snapshot | cargo | gate | require
@@ -64,6 +64,7 @@ Everything the Python CLI did, plus:
 | `list --full / --id <id>` | Read-budget guard for long ROADMAPs: the default task line is `id state <60-char title>`; `--full` restores the old view (star marker, defer column, untruncated titles); `--id <id>` prints one full row (title, doc, state, defer, effect), archived rows included. `--json` and the state filters are unchanged. |
 | `build` doc graph | Rewrites `.w1mer/doc_graph.json`: nodes are tasks and documents, edges come from ROADMAP `Doc` cells (`roadmap_doc`), frontmatter `task` (`frontmatter_task`) and doc-to-doc mentions (`body_ref`). The series INDEX files are retired — humans read via `list`/`brief`/`show`, scripts read the graph. `list --type <series>` keeps the open/closed split: open entries by default, `--all` for everything. |
 | `orphans [--series <type>] [--archive] [--json]` | Lists structurally dead documents: no edge from the doc to an open task (liveness propagates through `body_ref` edges, so a doc mentioned by a live doc survives). `--archive` packs them into `.w1mer/archive/gc_<date>.tar.zst` — verified readable before anything is deleted — removes them from the hot tree and rebuilds the graph. |
+| `staleness [--report\|--touched\|--touch <doc>] [--json]` | The verification lists against the make model (doc = goal, anchors = dependencies, `verified_at` = last verification): structural dead (the `orphans` verdict), anchor dead (anchor file gone or symbol no longer in the file), suspicious (anchors changed after `verified_at` and more than `staleness.batches` batch boundaries passed; docs with an empty `verified_at` count as 未赋锚 instead). `--touched` narrows to the docs the batch's `base..end` range touches — the reviewer's input; `--touch <doc>` stamps `verified_at` with the current HEAD short hash and commits the archive. |
 | `retitle [--check\|--apply] [--json]` | Migrates legacy series documents into the contract: `--check` lists missing frontmatter fields, titles over 80 characters or carrying process-noise words, and slug filenames (exit 1 when any remain); `--apply` completes the frontmatter (id/task/state by the `adopt` rules, title from the slug when missing, `anchors` cold-started from the body's `crates/...rs` references), renames files to pure ids, rewrites every ROADMAP/ROADMAP_ARCHIVE/doc-body reference by exact path string, rebuilds the graph and verifies zero reference loss — any loss rolls the whole migration back. |
 
 ### MCP server tools
@@ -94,6 +95,8 @@ gates:
 show_exclude: ["Cargo.lock", "*.lock", "benchmark_baseline.json"]
 frozen_sections: [isolation, api]   # list/next skip them unless --include-frozen
 lang: zh                    # Chinese doc skeletons for `new`
+staleness:
+  batches: 3                # suspicious-list threshold in batch boundaries
 ```
 
 Per-type `recursive: true` scans subdirectories (e.g. a legacy

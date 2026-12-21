@@ -486,6 +486,26 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         }
     }
 
+    // 3d. Staleness backstop: anchor-dead docs nobody has touched in more
+    // than the configured number of batches. Count only; `w1mer staleness
+    // --report` lists them, `--verbose` names the docs.
+    let stale = crate::cmd::staleness::unprocessed_anchor_dead(cwd, schema);
+    if !stale.is_empty() {
+        if verbose {
+            for (rel, batches) in &stale {
+                report.warn(format!(
+                    "staleness: {PLANNING_DIR}/{rel} anchor-dead for {batches} batches"
+                ));
+            }
+        }
+        report.warn(format!(
+            "{} anchor-dead doc(s) older than {} batches; \
+             `w1mer staleness --report` lists them",
+            stale.len(),
+            schema.staleness.batches
+        ));
+    }
+
     // 3c. The agents invoke `w1mer` from PATH; a stale launcher shadowing the
     // binary is a classic migration failure.
     let exe = std::env::current_exe().ok();

@@ -272,6 +272,21 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Verification lists: structural dead, anchor dead, suspicious; --touch stamps a doc
+    Staleness {
+        /// Print the three lists (the default)
+        #[arg(long)]
+        report: bool,
+        /// Only the docs the batch's base..end range touches (reviewer input)
+        #[arg(long)]
+        touched: bool,
+        /// Stamp a doc's verified_at with the current HEAD short hash
+        #[arg(long, value_name = "DOC")]
+        touch: Option<String>,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
     /// Append one architecture-impact delta to detail/CHANGES.md
     Delta {
         /// Target module name from codebase/INDEX.md
@@ -606,6 +621,21 @@ fn real_main() -> Result<i32> {
                 series: series.clone(),
                 json: *json,
                 archive: *archive,
+            },
+        )?,
+        Cmd::Staleness {
+            report,
+            touched,
+            touch,
+            json,
+        } => cmd::staleness::run(
+            &cwd,
+            &schema,
+            &cmd::staleness::StalenessArgs {
+                report: *report,
+                touched: *touched,
+                touch: touch.clone(),
+                json: *json,
             },
         )?,
         Cmd::Delta { module, text } => {
