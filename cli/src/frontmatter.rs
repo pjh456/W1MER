@@ -9,6 +9,31 @@ use crate::util::write_atomic;
 /// Ordered key/value pairs plus the body after the closing `---`.
 pub type Meta = Vec<(String, String)>;
 
+/// The six-field contract every series document carries. `anchors` (code
+/// anchor list: file path + symbol name, comma-separated) and `verified_at`
+/// (last verified commit or date) may be empty; the fields themselves are
+/// always present so readers never have to probe for them.
+pub const CONTRACT: [&str; 6] = ["id", "task", "state", "title", "anchors", "verified_at"];
+
+/// Ensure every contract field is present. Missing fields are appended in
+/// contract order with the value `fill` returns for them; existing values
+/// are never overwritten, so hand-written extra keys survive untouched.
+/// Returns the names of the fields that were filled.
+///
+/// Legacy documents are read leniently: a doc missing some of the six simply
+/// lacks those entries; this is the write-path counterpart that completes
+/// them (e.g. during `adopt`) without reordering what is already there.
+pub fn complete_contract(meta: &mut Meta, fill: impl Fn(&str) -> String) -> Vec<String> {
+    let mut filled = Vec::new();
+    for key in CONTRACT {
+        if get(meta, key).is_none() {
+            meta.push((key.to_string(), fill(key)));
+            filled.push(key.to_string());
+        }
+    }
+    filled
+}
+
 pub fn get<'a>(meta: &'a Meta, key: &str) -> Option<&'a str> {
     meta.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
 }
@@ -162,5 +187,39 @@ mod tests {
         let (meta, body) = parse("# title\n");
         assert!(meta.is_empty());
         assert_eq!(body, "# title\n");
+    }
+
+    #[test]
+    fn complete_contract_appends_missing_fields_only() {
+        let mut meta = vec![
+            ("id".to_string(), "01".to_string()),
+            ("title".to_string(), "t".to_string()),
+        ];
+        let filled = complete_contract(&mut meta, |k| format!("<{k}>"));
+        assert_eq!(filled, vec!["task", "state", "anchors", "verified_at"]);
+        // Existing values survive; missing ones land in contract order.
+        assert_eq!(get(&meta, "id"), Some("01"));
+        assert_eq!(get(&meta, "title"), Some("t"));
+        assert_eq!(get(&meta, "task"), Some("<task>"));
+        assert_eq!(get(&meta, "anchors"), Some("<anchors>"));
+        let keys: Vec<&str> = meta.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["id", "title", "task", "state", "anchors", "verified_at"]
+        );
+        // Idempotent: a completed doc needs no second pass.
+        assert!(complete_contract(&mut meta, |_| "x".to_string()).is_empty());
+    }
+
+    #[test]
+    fn legacy_docs_read_leniently() {
+        // An old doc with only three of the six fields parses without error;
+        // the missing fields simply read as absent.
+        let src = "---\nid: 1336\ntitle: 旧文档\nstate: active\n---\n# body\n";
+        let (meta, _) = parse(src);
+        assert_eq!(get(&meta, "id"), Some("1336"));
+        assert_eq!(get(&meta, "task"), None);
+        assert_eq!(get(&meta, "anchors"), None);
+        assert_eq!(get(&meta, "verified_at"), None);
     }
 }

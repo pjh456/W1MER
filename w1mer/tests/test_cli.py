@@ -73,8 +73,8 @@ class CliTest(unittest.TestCase):
         )
         self.run_cli("new", "detail", "--parent", "231.14", "--title", "测试A")
         self.run_cli("new", "detail", "--parent", "231.14", "--title", "测试B")
-        self.assertTrue((detail / "01_测试a.md").exists())
-        self.assertTrue((detail / "02_测试b.md").exists())
+        self.assertTrue((detail / "01.md").exists())
+        self.assertTrue((detail / "02.md").exists())
         self.run_cli("build")
         index = (detail / "INDEX.md").read_text()
         self.assertIn("| 01 | 测试A |", index)
@@ -83,7 +83,7 @@ class CliTest(unittest.TestCase):
     def test_parent_is_recorded_as_task_link(self):
         self.run_cli("new", "task", "--section", "perf", "--title", "父任务")
         self.run_cli("new", "detail", "--parent", "01", "--title", "计划")
-        text = (self.dir / ".w1mer" / "detail" / "01_计划.md").read_text()
+        text = (self.dir / ".w1mer" / "detail" / "01.md").read_text()
         self.assertIn("task: 01", text)
         self.run_cli("new", "review", "--parent", "01", "--title", "复核")
         text = (self.dir / ".w1mer" / "review" / "R_01.md").read_text()
@@ -94,14 +94,15 @@ class CliTest(unittest.TestCase):
         legacy.parent.mkdir(parents=True)
         legacy.write_text("# 231.14 设计定稿\n\ncontent\n")
         out = self.run_cli("adopt", "detail", str(legacy), "--task", "231.14")
-        self.assertIn("id=01", out.stdout)
+        # The id is derived from the filename prefix (`231`), not a new seq.
+        self.assertIn("id=231", out.stdout)
         self.assertFalse(legacy.exists())
-        adopted = self.dir / ".w1mer" / "detail" / "01_231_14_设计定稿.md"
+        adopted = self.dir / ".w1mer" / "detail" / "231.md"
         self.assertTrue(adopted.exists())
         text = adopted.read_text()
-        self.assertIn("id: 01", text)
+        self.assertIn("id: 231", text)
         self.assertIn("task: 231.14", text)
-        self.assertIn("| 01 |", (self.dir / ".w1mer" / "detail" / "INDEX.md").read_text())
+        self.assertIn("| 231 |", (self.dir / ".w1mer" / "detail" / "INDEX.md").read_text())
 
     def test_adopt_dry_run_changes_nothing(self):
         legacy = self.dir / ".w1mer" / "detail" / "card.md"
@@ -110,7 +111,7 @@ class CliTest(unittest.TestCase):
         out = self.run_cli("adopt", "detail", str(legacy), "--dry-run")
         self.assertIn("would adopt", out.stdout)
         self.assertTrue(legacy.exists())
-        self.assertFalse((self.dir / ".w1mer" / "detail" / "01_card.md").exists())
+        self.assertFalse((self.dir / ".w1mer" / "detail" / "01.md").exists())
 
     def test_fixer_can_recover_a_main_batch(self):
         self.run_cli("batch-start", "01", "--type", "main")

@@ -182,35 +182,43 @@ types:
     dir: "review"               # relative to .w1mer/
     id: "R_{roadmap}"            # derived from parent task id; "." → "_"
     file: "{id}.md"
-    index: [id, task, state, doc]   # INDEX table columns
+    index: [id, task, state, doc]   # columns of `list` and the doc graph
     states: [pending, ok, issues]
   bug:
     dir: "bug_reason"
     id: "B{seq:03}"              # auto-incrementing sequence
-    file: "{id}_{slug}.md"
+    file: "{id}.md"              # pure id; the title lives in frontmatter
     index: [id, title, error, module, doc]
     states: [open, fixed]
 ```
 
 - `id` may reference a parent task (`{roadmap}`) for derived numbering, or a
   sequence (`{seq:03}`) for auto-increment.
-- `file` names the detail file; `slug` is derived from the title.
+- `file` names the detail file; filenames are pure ids (`<id>.md`), the title
+  lives in frontmatter. A legacy `{id}_{slug}` pattern keeps working during
+  migration.
 
 ## Content files & state
 
-Each detail file carries YAML frontmatter as its source of truth:
+Each detail file carries YAML frontmatter as its source of truth. Every
+series document follows a six-field contract; `anchors` and `verified_at`
+may be empty, the other four always carry a value:
 
 ```yaml
 ---
-id: R_05_1
-title: Re-review task 05.1
-state: ok
-commit: abc1234
-date: 2026-08-14
+id: R_05_1                       # series id (filename prefix)
+task: 05.1                       # owning ROADMAP task, empty if none
+state: ok                        # type state machine
+title: Re-review task 05.1       # one-line conclusion-style title
+anchors: crates/x/src/y.rs:sym   # code anchors (file + symbol), comma-separated
+verified_at: 2026-08-14          # last verified commit or date
 ---
 ```
 
-`w1mer set` updates only the frontmatter `state` field.
+`w1mer set` updates only the frontmatter `state` field. `w1mer adopt`
+completes the missing fields of a legacy doc: the id is derived from the
+filename prefix, the task from the ROADMAP `Doc` column; a task that cannot
+be inferred stays empty and `adopt` warns about it.
 
 ## Single-direction index
 

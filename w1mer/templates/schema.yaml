@@ -2,6 +2,7 @@
 # Lives in .w1mer/ (self-contained: schema + state + content).
 # Types declare: directory, file-naming pattern, state machine.
 # Content files are the source of truth; INDEX files are `w1mer build` artifacts.
+# Filenames are pure ids (`<id>.md`); the title lives in frontmatter.
 
 types:
   task:
@@ -23,14 +24,14 @@ types:
   bug:
     dir: "bug_reason"
     id: "B{seq:03}"
-    file: "{id}_{slug}.md"
+    file: "{id}.md"              # pure id; the title lives in frontmatter
     index: [id, title, error, module, doc]
     states: [open, fixed]
 
   perf:
     dir: "performance"
     id: "PERF_{seq:03}"           # domain is metadata; add --domain if useful
-    file: "{id}_{slug}.md"
+    file: "{id}.md"              # pure id; the title lives in frontmatter
     index: [id, title, domain, state, doc]
     states: [pending, reviewing, optimizing, retesting, done, shelved]
     # Optional semantic order for the Domain column, e.g.:
@@ -39,7 +40,7 @@ types:
   detail:
     dir: "detail"
     id: "{seq:02}"               # 01, 02, ...; --parent stores a `task:` link only
-    file: "{id}_{slug}.md"
+    file: "{id}.md"              # pure id; the title lives in frontmatter
     index: [id, title, state, doc]
     states: [active, archived]
     # link_to_task_doc: true     # default: detail auto-fills an empty Doc cell

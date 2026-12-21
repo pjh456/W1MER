@@ -151,10 +151,10 @@ fn init_and_create_entries() {
     assert!(list.contains("01.1"));
     assert!(!list.contains("*  01"), "the star marker moved to --full");
     assert!(f.ok(&["list", "--full"]).contains("*  01"));
-    assert!(f.exists(".w1mer/detail/01_方案.md"));
+    assert!(f.exists(".w1mer/detail/01.md"));
     assert!(f.exists(".w1mer/review/R_01.md"));
     let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("detail/01_方案.md"), "{road}");
+    assert!(road.contains("detail/01.md"), "{road}");
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
     assert_eq!(json["tasks"][0]["id"], "01");
     assert_eq!(json["types"]["detail"][0]["id"], "01");
@@ -1138,7 +1138,7 @@ fn adopt_all_keeps_free_canonical_ids_and_skips_referenced() {
         f.exists(".w1mer/detail/legacy/a.md"),
         "dry run moved a file"
     );
-    assert!(!f.exists(".w1mer/detail/01_甲.md"));
+    assert!(!f.exists(".w1mer/detail/01.md"));
 
     let out = f.ok(&["adopt", "detail", ".w1mer/detail/legacy", "--all"]);
     assert!(
@@ -1146,8 +1146,8 @@ fn adopt_all_keeps_free_canonical_ids_and_skips_referenced() {
         "{out}"
     );
     assert!(out.contains("1 referenced"), "{out}");
-    assert!(f.exists(".w1mer/detail/01_甲.md"));
-    assert!(f.exists(".w1mer/detail/07_乙.md"));
+    assert!(f.exists(".w1mer/detail/01.md"));
+    assert!(f.exists(".w1mer/detail/07.md"));
     assert!(
         f.exists(".w1mer/detail/legacy/c.md"),
         "referenced file was moved"
@@ -1398,7 +1398,7 @@ fn doctor_fix_repairs_parent_contradictions_and_rebuilds_indexes() {
 
     let road = f.read(".w1mer/ROADMAP.md");
     assert!(
-        road.contains("| 01 | 父一 | detail/01_方案.md | todo |"),
+        road.contains("| 01 | 父一 | detail/01.md | todo |"),
         "{road}"
     );
     assert!(road.contains("| 02 | 父二 | — | done |"), "{road}");

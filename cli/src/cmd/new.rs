@@ -52,13 +52,18 @@ pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
         .title
         .unwrap_or(&format!("{} {nid}", args.kind))
         .to_string();
-    let mut meta = frontmatter::Meta::new();
-    meta.push(("id".into(), nid.clone()));
-    meta.push(("title".into(), title.clone()));
-    meta.push(("state".into(), state.clone()));
-    if let Some(parent) = args.parent {
-        meta.push(("task".into(), parent.to_string()));
-    }
+    // The six-field contract: every series document carries id, task, state,
+    // title, anchors and verified_at. `anchors`/`verified_at` start empty;
+    // the slug is not part of the filename anymore (pure-id names), the
+    // title lives in frontmatter.
+    let mut meta: frontmatter::Meta = vec![
+        ("id".into(), nid.clone()),
+        ("task".into(), args.parent.unwrap_or("").to_string()),
+        ("state".into(), state.clone()),
+        ("title".into(), title.clone()),
+        ("anchors".into(), String::new()),
+        ("verified_at".into(), String::new()),
+    ];
     if let Some(domain) = args.domain {
         meta.push(("domain".into(), domain.to_string()));
     }
@@ -171,4 +176,84 @@ fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     println!("added task {nid}: {title}  [{section}]");
     wstore::commit(cwd, &new_message("task", &nid, args.parent));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Schema;
+
+    fn scaffold() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::cmd::init::run(tmp.path()).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn new_detail_writes_a_pure_id_file_with_the_full_contract() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let schema = Schema::load(cwd).unwrap();
+        run_new(
+            cwd,
+            &schema,
+            &NewArgs {
+                kind: "detail",
+                parent: Some("12"),
+                title: Some("test262 方向根因分析"),
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap();
+        // Pure id: no slug in the filename.
+        let path = cwd.join(".w1mer/detail/01.md");
+        assert!(path.exists(), "expected {}", path.display());
+        let (meta, body) = frontmatter::read(&path).unwrap();
+        assert_eq!(frontmatter::get(&meta, "id"), Some("01"));
+        assert_eq!(frontmatter::get(&meta, "task"), Some("12"));
+        assert_eq!(frontmatter::get(&meta, "state"), Some("active"));
+        assert_eq!(
+            frontmatter::get(&meta, "title"),
+            Some("test262 方向根因分析")
+        );
+        assert_eq!(frontmatter::get(&meta, "anchors"), Some(""));
+        assert_eq!(frontmatter::get(&meta, "verified_at"), Some(""));
+        assert!(!body.is_empty());
+    }
+
+    #[test]
+    fn new_without_parent_still_carries_every_contract_field() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let schema = Schema::load(cwd).unwrap();
+        run_new(
+            cwd,
+            &schema,
+            &NewArgs {
+                kind: "bug",
+                parent: None,
+                title: Some("B1 引擎报错"),
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap();
+        let path = cwd.join(".w1mer/bug_reason/B001.md");
+        assert!(path.exists(), "expected {}", path.display());
+        let (meta, _) = frontmatter::read(&path).unwrap();
+        for field in frontmatter::CONTRACT {
+            assert!(
+                frontmatter::get(&meta, field).is_some(),
+                "missing contract field {field}"
+            );
+        }
+        assert_eq!(frontmatter::get(&meta, "task"), Some(""));
+    }
 }

@@ -58,15 +58,12 @@ pub fn find_file(cwd: &Path, tdef: &TypeDef, id: &str) -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("{id} not found"))
 }
 
-/// Classify a ROADMAP `Doc` cell: `ok`, `missing`, `label` or `none`.
-pub fn doc_cell_status(cwd: &Path, schema: &Schema, cell: &str) -> (&'static str, String) {
-    let d = cell.trim();
-    if d.is_empty() || d == "—" || d == "-" {
-        return ("none", d.to_string());
-    }
-    let token = d.split_whitespace().next().unwrap_or(d);
+/// Candidate paths a ROADMAP `Doc` token may point at: repo-relative,
+/// `.w1mer/`-relative, the `detail/` defaults, and every non-task type
+/// directory. First existing candidate wins.
+pub fn doc_token_candidates(cwd: &Path, schema: &Schema, token: &str) -> Vec<PathBuf> {
     let planning = cwd.join(PLANNING_DIR);
-    let mut candidates = vec![
+    let mut out = vec![
         cwd.join(token),
         planning.join(token),
         planning.join("detail").join(token),
@@ -76,10 +73,23 @@ pub fn doc_cell_status(cwd: &Path, schema: &Schema, cell: &str) -> (&'static str
     // by name (e.g. an RFC in `rfc/`), so check every non-task type dir too.
     for (name, tdef) in &schema.types {
         if name != "task" {
-            candidates.push(planning.join(&tdef.dir).join(token));
+            out.push(planning.join(&tdef.dir).join(token));
         }
     }
-    if candidates.iter().any(|p| p.exists()) {
+    out
+}
+
+/// Classify a ROADMAP `Doc` cell: `ok`, `missing`, `label` or `none`.
+pub fn doc_cell_status(cwd: &Path, schema: &Schema, cell: &str) -> (&'static str, String) {
+    let d = cell.trim();
+    if d.is_empty() || d == "—" || d == "-" {
+        return ("none", d.to_string());
+    }
+    let token = d.split_whitespace().next().unwrap_or(d);
+    if doc_token_candidates(cwd, schema, token)
+        .iter()
+        .any(|p| p.exists())
+    {
         return ("ok", d.to_string());
     }
     if token.contains('/') {

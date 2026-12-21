@@ -69,34 +69,102 @@ fn derive_title(
         })
 }
 
+/// Id derived from a legacy filename: the longest `_`-joined token prefix
+/// matching the type's canonical id pattern (`R_08_1_复审` → `R_08_1`,
+/// `B107_next_steps` → `B107`); without a matching pattern, the leading
+/// id-like token (`1336_测试标题` → `1336`, `PERF_array_01` → whole stem).
+/// `None` when the stem carries no id at all (`card`, `next_bug`).
+fn id_from_name(tdef: &TypeDef, domain: Option<&str>, stem: &str) -> Option<String> {
+    let tokens: Vec<&str> = stem.split('_').collect();
+    if let Some(re) = canonical_id_re(tdef, domain) {
+        for n in (1..=tokens.len()).rev() {
+            let cand = tokens[..n].join("_");
+            if !cand.contains('{') && re.is_match(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    // The first token is the id when it looks like one: ASCII and carrying a
+    // digit, as `1336` or `B107` do. Prose slugs (`card`) are not ids.
+    let first = *tokens.first()?;
+    if !first.is_empty() && first.is_ascii() && first.chars().any(|c| c.is_ascii_digit()) {
+        return Some(first.to_string());
+    }
+    // No single token works: a pure-id name (`PERF_array_01.md`) keeps the
+    // whole stem when it is ASCII and carries a digit.
+    if !stem.is_empty() && stem.is_ascii() && stem.chars().any(|c| c.is_ascii_digit()) {
+        return Some(stem.to_string());
+    }
+    None
+}
+
+/// The id of the ROADMAP row whose `Doc` cell resolves to one of `paths`.
+/// `ROADMAP_ARCHIVE.md` is not scanned: archived rows are not edge sources.
+fn infer_task(cwd: &Path, schema: &Schema, paths: &[&Path]) -> Option<String> {
+    let text =
+        std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md")).unwrap_or_default();
+    let hits: Vec<PathBuf> = paths.iter().filter_map(|p| p.canonicalize().ok()).collect();
+    crate::roadmap::all_rows(&text).into_iter().find_map(|row| {
+        let token = row.doc().split_whitespace().next()?;
+        let resolved = super::series::doc_token_candidates(cwd, schema, token)
+            .into_iter()
+            .filter_map(|c| c.canonicalize().ok())
+            .any(|c| hits.contains(&c));
+        resolved.then_some(row.id.clone())
+    })
+}
+
+/// The canonical destination path for an id under a type's directory.
+fn dst_for(cwd: &Path, tdef: &TypeDef, nid: &str, slug: &str) -> PathBuf {
+    let fname = tdef
+        .file_pattern()
+        .replace("{id}", nid)
+        .replace("{slug}", slug);
+    cwd.join(PLANNING_DIR).join(&tdef.dir).join(&fname)
+}
+
+/// The identity triple stamped into a document's frontmatter.
+struct Identity {
+    nid: String,
+    title: String,
+    state: String,
+}
+
 /// Write identity frontmatter and return the canonical destination path.
+///
+/// Steps: stamp the id/title/state, take the task from the explicit flag or
+/// the inferred value, then complete the six-field contract — `anchors` and
+/// `verified_at` start empty, and a task that could not be inferred stays
+/// empty (the caller warns about it).
 fn set_identity(
     cwd: &Path,
     tdef: &TypeDef,
     args: &AdoptArgs<'_>,
     meta: &mut frontmatter::Meta,
-    nid: &str,
-    title: &str,
-    state: &str,
+    id: &Identity,
+    task: Option<&str>,
 ) -> PathBuf {
-    frontmatter::set(meta, "id", nid);
-    frontmatter::set(meta, "title", title);
-    frontmatter::set(meta, "state", state);
-    if let Some(task) = args.task {
+    frontmatter::set(meta, "id", &id.nid);
+    frontmatter::set(meta, "title", &id.title);
+    frontmatter::set(meta, "state", &id.state);
+    if let Some(task) = args.task.or(task) {
         frontmatter::set(meta, "task", task);
     }
     if let Some(domain) = args.domain {
         frontmatter::set(meta, "domain", domain);
     }
+    frontmatter::complete_contract(meta, |key| match key {
+        "id" => id.nid.clone(),
+        "task" => task.unwrap_or("").to_string(),
+        "state" => id.state.clone(),
+        "title" => id.title.clone(),
+        _ => String::new(),
+    });
     let slug = args
         .slug
         .map(str::to_string)
-        .unwrap_or_else(|| slugify(title));
-    let fname = tdef
-        .file_pattern()
-        .replace("{id}", nid)
-        .replace("{slug}", &slug);
-    cwd.join(PLANNING_DIR).join(&tdef.dir).join(&fname)
+        .unwrap_or_else(|| slugify(&id.title));
+    dst_for(cwd, tdef, &id.nid, &slug)
 }
 
 /// Write the destination and drop the source when the move is real.
@@ -228,7 +296,9 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
             tdef.first_state().to_string()
         };
 
-        // Keep an id that is already canonical and free; otherwise number it.
+        // Keep an id that is already canonical and free; otherwise derive one
+        // from the filename prefix (a legacy `<id>_<slug>` name carries the id
+        // in front of the slug); only then fall back to a fresh sequence id.
         let current_id = frontmatter::get(&meta, "id").map(str::to_string);
         let keep = match (&current_id, &canonical) {
             (Some(id), Some(re)) => {
@@ -240,11 +310,40 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
             kept += 1;
             current_id.clone().unwrap()
         } else {
-            next_id(tdef, None, args.domain, &existing)
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            id_from_name(tdef, args.domain, stem)
+                .filter(|id| !existing.iter().any(|e| e == id))
+                .unwrap_or_else(|| next_id(tdef, None, args.domain, &existing))
         };
         existing.push(nid.clone());
 
-        let dst = set_identity(cwd, tdef, args, &mut meta, &nid, &title, &state);
+        // Task attribution: the explicit flag first, then any ROADMAP row
+        // whose Doc cell resolves to the source or destination path. When
+        // neither works the field stays empty and the warning says so.
+        let slug = args
+            .slug
+            .map(str::to_string)
+            .unwrap_or_else(|| slugify(&title));
+        let planned_dst = dst_for(cwd, tdef, &nid, &slug);
+        let inferred_task = args
+            .task
+            .map(str::to_string)
+            .or_else(|| infer_task(cwd, schema, &[src.as_path(), planned_dst.as_path()]));
+        if inferred_task.is_none() {
+            eprintln!("warning: {rel_w1mer}: no ROADMAP Doc cell resolves to it; left task empty");
+        }
+        let dst = set_identity(
+            cwd,
+            tdef,
+            args,
+            &mut meta,
+            &Identity {
+                nid: nid.clone(),
+                title: title.clone(),
+                state: state.clone(),
+            },
+            inferred_task.as_deref(),
+        );
         let rel_dst = rel_display(cwd, &dst);
 
         if dst.exists() && dst.canonicalize().ok() != src.canonicalize().ok() {
@@ -342,13 +441,6 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
     let files = collect_files(cwd, tdef)?;
     let mut existing: Vec<String> = files.keys().cloned().collect();
     existing.extend(tdef.static_items.iter().cloned());
-    let nid = next_id(tdef, None, args.domain, &existing);
-    if nid.contains('{') {
-        bail!(
-            "id template {:?} did not resolve (resolved: {nid:?})",
-            tdef.id
-        );
-    }
     let (mut meta, body) = frontmatter::read(&src)?;
     let title = derive_title(&meta, &body, &src, args.title);
     let state = args
@@ -357,9 +449,46 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
         .or_else(|| frontmatter::get(&meta, "state").map(str::to_string))
         .unwrap_or_else(|| tdef.first_state().to_string());
     valid_state(tdef, &state)?;
-
-    let dst = set_identity(cwd, tdef, args, &mut meta, &nid, &title, &state);
+    // Prefer the id the filename already carries (a legacy `<id>_<slug>` name
+    // has the id in front of the slug) over a fresh sequence number.
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let nid = id_from_name(tdef, args.domain, stem)
+        .filter(|id| !existing.iter().any(|e| e == id))
+        .unwrap_or_else(|| next_id(tdef, None, args.domain, &existing));
+    if nid.contains('{') {
+        bail!(
+            "id template {:?} did not resolve (resolved: {nid:?})",
+            tdef.id
+        );
+    }
+    // Task attribution as in `--all`: explicit flag, then ROADMAP Doc cells
+    // resolving to the source or destination path; empty + warning otherwise.
     let rel_src = rel_display(cwd, &src);
+    let slug = args
+        .slug
+        .map(str::to_string)
+        .unwrap_or_else(|| slugify(&title));
+    let planned_dst = dst_for(cwd, tdef, &nid, &slug);
+    let inferred_task = args
+        .task
+        .map(str::to_string)
+        .or_else(|| infer_task(cwd, schema, &[src.as_path(), planned_dst.as_path()]));
+    if inferred_task.is_none() {
+        eprintln!("warning: {rel_src}: no ROADMAP Doc cell resolves to it; left task empty");
+    }
+
+    let dst = set_identity(
+        cwd,
+        tdef,
+        args,
+        &mut meta,
+        &Identity {
+            nid: nid.clone(),
+            title: title.clone(),
+            state: state.clone(),
+        },
+        inferred_task.as_deref(),
+    );
     let rel_dst = rel_display(cwd, &dst);
 
     if src_canon == dst.canonicalize().unwrap_or_else(|_| dst.clone()) {
@@ -385,4 +514,127 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
     }
     wstore::commit(cwd, &format!("adopt: {} {nid}", args.kind));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd::roadmap_cmds::{run_set_task, SetTaskArgs};
+    use crate::schema::Schema;
+
+    fn scaffold() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::cmd::init::run(tmp.path()).unwrap();
+        tmp
+    }
+
+    fn adopt_args<'a>(path: &'a str) -> AdoptArgs<'a> {
+        AdoptArgs {
+            kind: "detail",
+            path,
+            title: None,
+            slug: None,
+            task: None,
+            domain: None,
+            state: None,
+            dry_run: false,
+            no_build: true,
+            all: false,
+            include_referenced: false,
+        }
+    }
+
+    #[test]
+    fn adopt_fills_the_contract_from_filename_and_roadmap() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let legacy_rel = ".w1mer/detail/1336_test262_方向根因分析.md";
+        let legacy = cwd.join(legacy_rel);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        // A legacy doc: no frontmatter at all, a Chinese slug in the name.
+        std::fs::write(&legacy, "# test262 方向根因\n\n正文\n").unwrap();
+        // ROADMAP row 12 points its Doc cell at the legacy file.
+        let schema = Schema::load(cwd).unwrap();
+        run_set_task(
+            cwd,
+            &schema,
+            &SetTaskArgs {
+                id: "12",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("test262 修复"),
+                doc: Some("detail/1336_test262_方向根因分析.md"),
+                auto_close: true,
+            },
+        )
+        .unwrap();
+
+        run_adopt(cwd, &Schema::load(cwd).unwrap(), &adopt_args(legacy_rel)).unwrap();
+
+        // Pure-id destination: the slug left the filename.
+        let dst = cwd.join(".w1mer/detail/1336.md");
+        assert!(dst.exists(), "expected {}", dst.display());
+        assert!(!legacy.exists(), "the legacy file should have been moved");
+        let (meta, _) = frontmatter::read(&dst).unwrap();
+        // id from the filename prefix, task from the ROADMAP Doc cell.
+        assert_eq!(frontmatter::get(&meta, "id"), Some("1336"));
+        assert_eq!(frontmatter::get(&meta, "task"), Some("12"));
+        assert_eq!(frontmatter::get(&meta, "state"), Some("active"));
+        assert_eq!(frontmatter::get(&meta, "title"), Some("test262 方向根因"));
+        assert_eq!(frontmatter::get(&meta, "anchors"), Some(""));
+        assert_eq!(frontmatter::get(&meta, "verified_at"), Some(""));
+    }
+
+    #[test]
+    fn adopt_without_a_roadmap_reference_leaves_task_empty() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let legacy_rel = ".w1mer/detail/card.md";
+        let legacy = cwd.join(legacy_rel);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "# 无归属卡片\n").unwrap();
+
+        run_adopt(cwd, &Schema::load(cwd).unwrap(), &adopt_args(legacy_rel)).unwrap();
+
+        // No id-like token in `card`: a fresh sequence id, task left empty.
+        let dst = cwd.join(".w1mer/detail/01.md");
+        assert!(dst.exists(), "expected {}", dst.display());
+        let (meta, _) = frontmatter::read(&dst).unwrap();
+        assert_eq!(frontmatter::get(&meta, "id"), Some("01"));
+        assert_eq!(frontmatter::get(&meta, "task"), Some(""));
+        for field in frontmatter::CONTRACT {
+            assert!(frontmatter::get(&meta, field).is_some());
+        }
+    }
+
+    #[test]
+    fn id_from_name_covers_the_legacy_shapes() {
+        let schema = Schema::load(scaffold().path()).unwrap();
+        let detail = schema.type_def("detail").unwrap();
+        let review = schema.type_def("review").unwrap();
+        let bug = schema.type_def("bug").unwrap();
+        // Longest canonical prefix wins for derived ids.
+        assert_eq!(
+            id_from_name(review, None, "R_08_1_复审结论").as_deref(),
+            Some("R_08_1")
+        );
+        assert_eq!(
+            id_from_name(bug, None, "B107_next_steps").as_deref(),
+            Some("B107")
+        );
+        // No canonical match: the leading digit-carrying token is the id.
+        assert_eq!(
+            id_from_name(detail, None, "1336_test262_方向根因分析").as_deref(),
+            Some("1336")
+        );
+        // A pure-id name without a usable canonical pattern keeps the stem.
+        assert_eq!(
+            id_from_name(detail, None, "PERF_array_01").as_deref(),
+            Some("PERF_array_01")
+        );
+        // Prose-only stems carry no id.
+        assert_eq!(id_from_name(detail, None, "card"), None);
+    }
 }
