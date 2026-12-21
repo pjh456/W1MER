@@ -50,6 +50,7 @@ w1mer brief                                # status card for sub-agent startup:
 w1mer status [--json]                        # current batch state + completeness
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--json]
                                     # task default: todo+issue
+                                    # series default: open entries only, --all for all
 w1mer defer <task>                 # increment a task's defer counter (it was skipped)
 w1mer re-rank                      # re-sort sections by (defer desc, id asc); closed rows sink
 w1mer build                      # regenerate all INDEX files
@@ -192,6 +193,12 @@ date: 2026-08-14
 INDEX files are **build artifacts**: `w1mer build` regenerates them by
 scanning the content files. Content is the source of truth — never two-way
 markdown sync. Editing an INDEX by hand is overwritten at next build.
+
+Generated indexes split entries by state: open entries stay on top, closed
+ones sink into a `## 已闭合` section at the bottom. Closure comes from the
+frontmatter `state` field — a schema-declared `closed_states` set wins, else
+the built-in `done`/`reviewed`/`fixed` — and entries without a frontmatter
+state stay open. `list --type <series>` mirrors the same split.
 
 ## Rolling hierarchical IDs
 

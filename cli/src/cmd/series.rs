@@ -170,6 +170,21 @@ pub fn next_id(
     seq_scan(&pat, existing).unwrap_or(pat)
 }
 
+/// Whether an entry's frontmatter marks it closed (the INDEX bottom section).
+///
+/// The `state` field is the only basis: an entry without frontmatter (or
+/// without a state) stays open. A schema-declared `closed_states` set wins;
+/// the built-in fallback is the W1MER task protocol plus fixed bugs.
+pub fn entry_is_closed(tdef: &TypeDef, meta: &frontmatter::Meta) -> bool {
+    let Some(state) = frontmatter::get(meta, "state") else {
+        return false;
+    };
+    if !tdef.closed_states.is_empty() {
+        return tdef.closed_states.iter().any(|s| s == state);
+    }
+    matches!(state, "done" | "reviewed" | "fixed")
+}
+
 pub fn preorder_sort(ids: Vec<String>, domains: &[String]) -> Vec<String> {
     // Mirrors the Python key `(prefix, numbers, id)`. A `<prefix>_<domain>_<n>`
     // id whose middle token is a declared domain ranks first in that domain's
@@ -301,6 +316,27 @@ mod tests {
             preorder_sort(ids(&["PLAN_zzz_01", "PLAN_api_02", "PLAN_gc_01"]), &domains),
             ids(&["PLAN_gc_01", "PLAN_api_02", "PLAN_zzz_01"])
         );
+    }
+
+    #[test]
+    fn entry_is_closed_uses_frontmatter_state() {
+        let tdef = TypeDef::default();
+        let mut meta = vec![("state".to_string(), "fixed".to_string())];
+        assert!(entry_is_closed(&tdef, &meta));
+        meta[0].1 = "active".to_string();
+        assert!(!entry_is_closed(&tdef, &meta));
+        // No frontmatter (or no state) stays open.
+        assert!(!entry_is_closed(&tdef, &frontmatter::Meta::new()));
+
+        // A declared closed_states set wins over the built-in fallback.
+        let custom = TypeDef {
+            closed_states: vec!["ok".to_string()],
+            ..Default::default()
+        };
+        meta[0].1 = "ok".to_string();
+        assert!(entry_is_closed(&custom, &meta));
+        meta[0].1 = "fixed".to_string();
+        assert!(!entry_is_closed(&custom, &meta));
     }
 
     #[test]

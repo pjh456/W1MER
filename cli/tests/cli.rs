@@ -273,6 +273,52 @@ fn show_brief_is_three_lines() {
 }
 
 #[test]
+fn index_splits_open_and_closed_and_list_defaults_to_open() {
+    let f = Fixture::new();
+    f.ok(&["new", "bug", "--title", "还开着"]);
+    f.ok(&["new", "bug", "--title", "已经修好"]);
+    f.ok(&["set", "bug", "B002", "--state", "fixed"]);
+    f.ok(&["build"]);
+
+    let idx = f.read(".w1mer/bug_reason/INDEX.md");
+    assert!(idx.contains("## 已闭合"), "{idx}");
+    let split = idx.find("## 已闭合").unwrap();
+    assert!(idx[..split].contains("B001"), "{idx}");
+    assert!(!idx[..split].contains("B002"), "{idx}");
+    assert!(idx[split..].contains("B002"), "{idx}");
+
+    // The human list view mirrors the split: closed entries sink by default.
+    let list = f.ok(&["list", "--type", "bug"]);
+    assert!(list.contains("B001"), "{list}");
+    assert!(!list.contains("B002"), "{list}");
+    let all = f.ok(&["list", "--type", "bug", "--all"]);
+    assert!(all.contains("B002"), "{all}");
+
+    // --json keeps every entry regardless of the split.
+    let json: serde_json::Value =
+        serde_json::from_str(&f.ok(&["list", "--type", "bug", "--json"])).unwrap();
+    assert_eq!(json["entries"]["bug"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn list_id_falls_back_to_unmarked_archive_rows() {
+    let f = Fixture::new();
+    // The archive written by `archive` carries `## section` headings but no
+    // w1mer:task markers; the row scan must still find them.
+    f.write(
+        ".w1mer/ROADMAP_ARCHIVE.md",
+        "# Roadmap archive\n\n## perf\n\n\
+         | # | Task | Doc | Status | Defer | Effect |\n\
+         |---|---|---|---|---|---|\n\
+         | 99 | archived task | — | done | 0 | 已收尾 |\n",
+    );
+    let one = f.ok(&["list", "--id", "99"]);
+    assert!(one.contains("archived task"), "{one}");
+    assert!(one.contains("[perf]"), "{one}");
+    assert!(one.contains("已收尾"), "{one}");
+}
+
+#[test]
 fn commands_find_the_project_root_from_a_nested_subdirectory() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "嵌套目录"]);

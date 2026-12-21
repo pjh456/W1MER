@@ -58,6 +58,7 @@ Everything the Python CLI did, plus:
 | `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |
 | `list/show/commits --json` | Machine-readable views for orchestrators, editor plugins and CI. `list` returns tasks + typed entries; `show --files` returns add/delete counts; `commits` returns hash/subject. |
 | `list --full / --id <id>` | Read-budget guard for long ROADMAPs: the default task line is `id state <60-char title>`; `--full` restores the old view (star marker, defer column, untruncated titles); `--id <id>` prints one full row (title, doc, state, defer, effect), archived rows included. `--json` and the state filters are unchanged. |
+| `build` INDEX open/closed split | Generated INDEX files keep open entries on top and sink closed ones (schema `closed_states`, else `done`/`reviewed`/`fixed`) into a `## 已闭合` section. `list --type <series>` mirrors the split: open entries by default, `--all` for everything; `--json` is unchanged. |
 
 ### Optional schema keys
 

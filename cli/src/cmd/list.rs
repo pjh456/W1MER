@@ -9,11 +9,13 @@ use anyhow::{anyhow, Result};
 use std::path::Path;
 
 use super::codebase::codebase_modules;
-use super::series::{collect_files, preorder_sort};
+use super::series::{collect_files, entry_is_closed, preorder_sort};
 use crate::frontmatter;
 use crate::schema::{Schema, TypeDef};
 use crate::util::PLANNING_DIR;
 
+/// The flag set is the command surface; one argument per CLI flag.
+#[allow(clippy::too_many_arguments)]
 pub fn run_list(
     cwd: &Path,
     schema: &Schema,
@@ -22,6 +24,7 @@ pub fn run_list(
     include_frozen: bool,
     json: bool,
     full: bool,
+    all: bool,
     id: Option<&str>,
 ) -> Result<()> {
     if let Some(id) = id {
@@ -128,6 +131,11 @@ pub fn run_list(
         };
         for id in preorder_sort(files.keys().cloned().collect(), &tdef.domains) {
             let meta = frontmatter::read_meta(&files[&id])?;
+            // Series entries mirror the INDEX split: closed entries sink and
+            // only `--all` brings them back.
+            if !all && entry_is_closed(tdef, &meta) {
+                continue;
+            }
             let vals: Vec<String> = cols
                 .iter()
                 .map(|col| match *col {
@@ -181,17 +189,36 @@ fn print_task_full(cwd: &Path, id: &str) -> Result<()> {
 }
 
 /// A task row by id, live roadmap first, archive as fallback.
+///
+/// The archive's sections carry `## <name>` headings but no `w1mer:task`
+/// markers, so the fallback scans its rows line by line.
 pub(crate) fn task_row(cwd: &Path, id: &str) -> Option<crate::roadmap::TaskRow> {
-    for name in ["ROADMAP.md", "ROADMAP_ARCHIVE.md"] {
-        let path = cwd.join(PLANNING_DIR).join(name);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
+    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
+    if let Ok(text) = std::fs::read_to_string(&road) {
         if let Some(row) = crate::roadmap::all_rows(&text)
             .into_iter()
             .find(|r| r.id == id)
         {
             return Some(row);
+        }
+    }
+    let arch = cwd.join(PLANNING_DIR).join("ROADMAP_ARCHIVE.md");
+    let text = std::fs::read_to_string(arch).ok()?;
+    let mut section = String::from("-");
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("## ") {
+            section = name.trim().to_string();
+            continue;
+        }
+        if let Some((row_id, cells, raw_len)) = crate::roadmap::parse_row(line) {
+            if row_id == id {
+                return Some(crate::roadmap::TaskRow {
+                    section,
+                    id: row_id,
+                    cells,
+                    raw_len,
+                });
+            }
         }
     }
     None

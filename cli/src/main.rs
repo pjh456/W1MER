@@ -526,6 +526,7 @@ fn real_main() -> Result<i32> {
                 *include_frozen,
                 *json,
                 *full,
+                *all,
                 id.as_deref(),
             )?
         }

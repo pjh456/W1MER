@@ -3,7 +3,7 @@
 use anyhow::Result;
 use std::path::Path;
 
-use super::series::{collect_files, preorder_sort};
+use super::series::{collect_files, entry_is_closed, preorder_sort};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::util::{write_atomic, PLANNING_DIR};
@@ -54,6 +54,7 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<()> {
             tdef.index.clone()
         };
         let mut rows = Vec::new();
+        let mut closed_rows = Vec::new();
         for id in &ids {
             let meta = frontmatter::read_meta(&files[id])?;
             let vals: Vec<String> = cols
@@ -67,7 +68,24 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<()> {
                     }
                 })
                 .collect();
-            rows.push(format!("| {} |", vals.join(" | ")));
+            let row = format!("| {} |", vals.join(" | "));
+            // The INDEX mirrors the read path: open entries stay on top,
+            // closed ones sink into a `## 已闭合` section below.
+            if entry_is_closed(tdef, &meta) {
+                closed_rows.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        if !closed_rows.is_empty() {
+            let header = format!("| {} |", cols.join(" | "));
+            let sep = format!("|{}|", vec!["---"; cols.len()].join("|"));
+            rows.push(String::new());
+            rows.push("## 已闭合".to_string());
+            rows.push(String::new());
+            rows.push(header);
+            rows.push(sep);
+            rows.extend(closed_rows);
         }
         let text = std::fs::read_to_string(&idx)?;
         if !text.contains("<!-- w1mer:rows -->") || !text.contains("<!-- /w1mer:rows -->") {
