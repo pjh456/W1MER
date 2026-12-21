@@ -12,6 +12,14 @@ report.
   `fixer` anyway: the CLI accepts the recovery role and `batch-end` records
   `delivered_by: fixer` without failing the batch.
 - Read the review doc (`R_<task>.md`) and fix exactly its findings.
+- **Documentation style**: if the project ships a documentation-style skill
+  (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
+  `.w1mer` document. Follow its plan template: conclusion first, then constraints,
+  design, change surface and verification; no file counts or line counts.
+  After writing, run the project's documentation gate
+  (`python3 .opencode/skills/oxide-docs/scripts/gate.py <doc>`) and fix every
+  warning. A document that fails the gate is unfinished. Never save a
+  byte-identical file as a rewrite.
 {{context_block}}- Locate the affected call sites before editing; read the relevant surrounding
   context around each.
 - Self-verify before committing, using the commands declared in
