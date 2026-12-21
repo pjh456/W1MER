@@ -110,6 +110,13 @@ The MCP tool `snapshot` checks the end commit out into
 `.w1mer/snapshots/<task>` — the reviewer's stable source tree for
 whole-file reading; `prune=true` clears closed tasks' worktrees.
 
+**Document tri-state (reviewer)**: `w1mer staleness --touched` lists the docs
+the batch's `base..end` range touches (changed files ∩ doc anchors); each
+touched doc gets one of three verdicts — still valid (`w1mer staleness
+--touch <doc>` stamps the current HEAD), declaration drifted (fix the
+frontmatter `anchors`, then `--touch`), doc dead (`w1mer orphans --archive`
+packs it). Docs outside the touched set cost nothing — skip them.
+
 **Batch boundary ritual** (after `batch-end`, before the next
 `batch-start`):
 

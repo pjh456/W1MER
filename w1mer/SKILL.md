@@ -132,6 +132,10 @@ w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
 w1mer defer <task>                # a task was skipped (promotion step)
 w1mer re-rank                     # re-sort sections by (defer desc, id asc)
 w1mer build                                        # rebuild .w1mer/doc_graph.json
+w1mer orphans [--series <type>] [--archive] [--json]
+                                                   # structurally dead docs; --archive packs them
+w1mer staleness [--report|--touched|--touch <doc>] [--json]
+                                                   # verification lists; --touch stamps verified_at
 w1mer delta -m <module> "..."                     # append one architecture-impact delta
 w1mer sync [--apply]                               # compact deltas into per-module codebase docs
 w1mer gate [--phase batch_start|batch_end]         # run project-declared gates on demand
@@ -145,7 +149,8 @@ state machine). An optional `defaults:` block pre-sets subcommand flags
 content is the source of truth; `w1mer build` emits `.w1mer/doc_graph.json`
 (nodes: tasks and documents; edges: ROADMAP Doc cells, frontmatter `task`,
 doc-to-doc mentions). Humans read a series via `list`/`brief`/`show`; scripts
-read the graph.
+read the graph. `w1mer orphans` finds the docs with no edge to an open task;
+`w1mer staleness` audits the survivors against their `anchors`/`verified_at`.
 
 ## Layered codebase docs
 

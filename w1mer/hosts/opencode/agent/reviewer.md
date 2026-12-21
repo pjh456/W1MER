@@ -276,6 +276,17 @@ code only** — never working-tree half-done work.
   (`python3 .opencode/skills/oxide-docs/scripts/gate.py <doc>`) and fix every
   warning. A document that fails the gate is unfinished. Never save a
   byte-identical file as a rewrite.
+- **Document tri-state verdicts** (every batch): `w1mer staleness --touched`
+  lists the documents this batch's `base..end` range touches (changed files ∩
+  doc anchors) — that is the review's document workload; documents outside the
+  set are skipped at zero cost. For each touched document make one of three
+  verdicts:
+  - **still valid** → `w1mer staleness --touch <doc>` advances its
+    `verified_at` to the current HEAD;
+  - **declaration drifted** → the anchors no longer match the code: fix the
+    frontmatter `anchors` to the new reality, then `--touch`;
+  - **doc dead** → the work it describes is closed: `w1mer orphans --archive`
+    packs it into the cold archive.
 - Pre-existing problems (not caused by this task): report to the orchestrator
   only, never write them into archive documents.
 

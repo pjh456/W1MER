@@ -14,7 +14,7 @@ generated files.
 
 ```sh
 w1mer init                       # scaffold the planning directory from templates
-w1mer mcp                        # stdio MCP server (JSON-RPC 2.0): the archive as six tools
+w1mer mcp                        # stdio MCP server (JSON-RPC 2.0): the archive as seven tools
 w1mer artifact-init              # scaffold .w1mer/artifact_registry.yaml (batch-start copy rules)
 w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir DIR]
                                   [--dir DIR] [--dry-run] [--list]
@@ -66,6 +66,16 @@ w1mer retitle [--check|--apply] [--json]
                                    # frontmatter, renames files to pure ids, rewrites every
                                    # reference, rebuilds the graph and verifies zero loss
 w1mer build                      # rebuild .w1mer/doc_graph.json (INDEX files retired)
+w1mer orphans [--series <type>] [--archive] [--json]
+                                   # structurally dead docs (no edge to an open task);
+                                   # --archive packs them into .w1mer/archive/gc_<date>.tar.zst
+                                   # (verified readable before deletion) and rebuilds the graph
+w1mer staleness [--report|--touched|--touch <doc>] [--json]
+                                   # verification lists: structural dead, anchor dead,
+                                   # suspicious (anchors changed after verified_at and more
+                                   # than staleness.batches batch boundaries passed; empty
+                                   # verified_at counts as 未赋锚); --touched is the reviewer's
+                                   # batch input; --touch stamps verified_at with the HEAD hash
 w1mer delta -m <module> "..."    # append one architecture-impact delta (dedupes)
 w1mer sync [--apply] [--json]   # compact deltas into per-module codebase docs
 w1mer gate [--phase batch_start|batch_end]   # run project gates on demand
@@ -81,7 +91,7 @@ project's own doc style.
 ## MCP server
 
 `w1mer mcp` speaks MCP over stdio (JSON-RPC 2.0) and exposes the archive as
-six tools; every tool call runs the same CLI logic, so the outputs match the
+seven tools; every tool call runs the same CLI logic, so the outputs match the
 commands above. `w1mer install` registers the server in each host's config
 (opencode `opencode.json`, claude-code `.mcp.json`, codex `config.toml`).
 
@@ -91,6 +101,7 @@ commands above. `w1mer install` registers the server in each host's config
 | `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
 | `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
 | `docs` | `new` / `adopt` / `retitle` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, `apply`, ...) | the typed series |
+| `graph` | `orphans` / `task` (+ `series`, `id`) | the orphan list and a task's connected docs |
 | `snapshot` | `task`, `prune` | `snapshot` |
 | `commits` | `task` | `commits --json` |
 
@@ -258,6 +269,14 @@ Content is the source of truth — the graph is rebuilt from it on every
 field: a schema-declared `closed_states` set wins, else the built-in
 `done`/`reviewed`/`fixed`. `list --type <series>` mirrors the same split
 (open entries by default, `--all` for everything).
+
+The graph feeds two lifecycle commands: `w1mer orphans` finds the structurally
+dead docs (no edge to an open task) and `--archive` packs them into
+`.w1mer/archive/gc_<date>.tar.zst`; `w1mer staleness` audits the survivors
+against their `anchors`/`verified_at` (the make model: doc = goal, anchors =
+dependencies, `verified_at` = last verification), and `staleness --touched`
+narrows the audit to the docs the current batch's `base..end` range touches —
+the reviewer's tri-state input (still valid / declaration drifted / doc dead).
 
 ## Rolling hierarchical IDs
 

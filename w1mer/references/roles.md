@@ -99,6 +99,10 @@ the completeness gate.
   hand-edit ROADMAP rows. Closing the last open child closes its parents
   automatically (and reopening one reopens them), so parent status stays
   consistent without extra bookkeeping.
+- **Document tri-state**: `w1mer staleness --touched` scopes the review's
+  document workload to the batch's changed files; each touched doc is judged
+  still valid (`w1mer staleness --touch <doc>`), declaration drifted (fix the
+  frontmatter `anchors`, then `--touch`) or dead (`w1mer orphans --archive`).
 
 ## Implementer
 
