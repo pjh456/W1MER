@@ -228,7 +228,7 @@ w1mer adopt detail .w1mer/detail/explore/231_14_design.md --task 231.14
   referenced by a task `doc` field are skipped by default, because moving
   them would break the reference — `--include-referenced` forces it. Always
   dry-run first on a large tree.
-- `w1mer doctor` lists unindexed files, subdirectories with hand-written docs,
+- `w1mer doctor` prints informational facts (task counts, configured batch hooks, artifact-rule counts) as `INFO` lines that do not count as warnings; missing detail cards warn only for schedulable open leaf tasks. It lists unindexed files, subdirectories with hand-written docs,
   duplicate ids and unresolved id templates, so you can adopt deliberately
   instead of mass-moving a legacy directory.
 

@@ -2204,6 +2204,97 @@ fn roadmap_export_check_passes_when_synced_and_fails_without_writing_on_drift() 
     assert!(custom.contains("up to date"), "{custom}");
 }
 
+#[test]
+fn doctor_info_lines_do_not_warn_and_only_open_leaves_warn_for_missing_cards() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "Epic"]);
+    f.ok(&["new", "task", "--parent", "01", "--title", "Leaf"]);
+    f.schema_append("hooks:\n  batch_start: [\"true\"]\n");
+    f.write(
+        ".w1mer/artifact_registry.yaml",
+        "version: 1\nrules:\n  - src: \"target/x\"\n    dest: /tmp/w1mer-doctor-test-artifacts\n",
+    );
+
+    let compact = f.ok(&["doctor"]);
+    assert!(
+        compact.contains("INFO  tasks: 2 tasks, 2 open, 0 closed"),
+        "{compact}"
+    );
+    assert!(
+        compact.contains("INFO  batch hooks (batch_start: true)"),
+        "{compact}"
+    );
+    for line in compact.lines() {
+        if line.starts_with("WARN") {
+            assert!(!line.contains("tasks: 2 tasks"), "{line}");
+            assert!(!line.contains("batch hooks ("), "{line}");
+            assert!(!line.contains("artifact registry:"), "{line}");
+        }
+    }
+    assert!(
+        compact.contains("1 open leaf task(s) have no usable detail card"),
+        "{compact}"
+    );
+    assert!(
+        compact.contains("1 non-leaf open task(s) have no usable detail card"),
+        "{compact}"
+    );
+
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        verbose.contains("INFO  artifact registry: 1 rule(s)"),
+        "{verbose}"
+    );
+    assert!(
+        verbose
+            .lines()
+            .any(|l| l.starts_with("WARN  ") && l.contains("01.1 has no detail card")),
+        "{verbose}"
+    );
+    assert!(
+        !verbose
+            .lines()
+            .any(|l| l.starts_with("WARN  ") && l.contains("01 has no detail card")),
+        "{verbose}"
+    );
+    assert!(
+        verbose
+            .lines()
+            .any(|l| l.starts_with("INFO  ") && l.contains("1 non-leaf open task(s)")),
+        "{verbose}"
+    );
+
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["doctor", "--json"])).unwrap();
+    assert!(json["info"].is_array(), "{json}");
+    let warnings = json["warnings"].as_array().unwrap();
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("tasks: 2 tasks")
+                || w.as_str().unwrap().contains("batch hooks (")
+                || w.as_str().unwrap().contains("artifact registry:")),
+        "{json}"
+    );
+    let info = json["info"].as_array().unwrap();
+    assert!(
+        info.iter()
+            .any(|w| w.as_str().unwrap().contains("tasks: 2 tasks")),
+        "{json}"
+    );
+}
+
+#[test]
+fn doctor_missing_path_warning_includes_an_actionable_hint() {
+    let f = Fixture::new();
+    let out = f.cmd().env("PATH", "").args(["doctor"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("w1mer is not on PATH; add ~/.local/bin to PATH"),
+        "{stdout}"
+    );
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());

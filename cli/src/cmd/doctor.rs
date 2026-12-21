@@ -19,6 +19,7 @@ use crate::wstore;
 struct Report {
     errors: Vec<String>,
     warns: Vec<String>,
+    infos: Vec<String>,
 }
 
 impl Report {
@@ -27,6 +28,9 @@ impl Report {
     }
     fn warn(&mut self, msg: impl Into<String>) {
         self.warns.push(msg.into());
+    }
+    fn info(&mut self, msg: impl Into<String>) {
+        self.infos.push(msg.into());
     }
 }
 
@@ -175,9 +179,13 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         let payload = serde_json::json!({
             "errors": report.errors,
             "warnings": report.warns,
+            "info": report.infos,
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
+        for i in &report.infos {
+            println!("INFO  {i}");
+        }
         for w in &report.warns {
             println!("WARN  {w}");
         }
@@ -203,6 +211,7 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
     let mut report = Report {
         errors: Vec::new(),
         warns: Vec::new(),
+        infos: Vec::new(),
     };
     let root = cwd.join(PLANNING_DIR);
 
@@ -375,22 +384,35 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                 closed_with_open_kids.push(row.id.clone());
             }
         }
+        let open_ids: Vec<&str> = rows
+            .iter()
+            .filter(|t| t.is_open_in(open_states))
+            .map(|t| t.id.as_str())
+            .collect();
         let mut missing_docs = Vec::new();
         let mut label_docs = Vec::new();
         let mut no_card = Vec::new();
+        let mut epic_missing = Vec::new();
+        let mut epic_label = Vec::new();
+        let mut epic_no_card = Vec::new();
         for row in &rows {
             if row.is_open_in(open_states) {
+                let prefix = format!("{}.", row.id);
+                let leaf = !open_ids.iter().any(|id| id.starts_with(&prefix));
                 let (kind, d) = doc_cell_status(cwd, schema, &row.doc);
-                match kind {
-                    "missing" => missing_docs.push((row.id.clone(), d)),
-                    "label" => label_docs.push((row.id.clone(), d)),
-                    "none" => no_card.push(row.id.clone()),
+                match (kind, leaf) {
+                    ("missing", true) => missing_docs.push((row.id.clone(), d)),
+                    ("label", true) => label_docs.push((row.id.clone(), d)),
+                    ("none", true) => no_card.push(row.id.clone()),
+                    ("missing", false) => epic_missing.push((row.id.clone(), d)),
+                    ("label", false) => epic_label.push((row.id.clone(), d)),
+                    ("none", false) => epic_no_card.push(row.id.clone()),
                     _ => {}
                 }
             }
         }
         let open = rows.iter().filter(|t| t.is_open_in(open_states)).count();
-        report.warn(format!(
+        report.info(format!(
             "tasks: {} tasks, {open} open, {} closed",
             rows.len(),
             rows.len() - open
@@ -468,7 +490,7 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
             }
             if !missing_docs.is_empty() || !label_docs.is_empty() || !no_card.is_empty() {
                 report.warn(format!(
-                    "{} open task(s) have no usable detail card ({} missing path, {} label, {} empty); \
+                    "{} open leaf task(s) have no usable detail card ({} missing path, {} label, {} empty); \
                      this is the readiness backlog (--verbose lists them)",
                     missing_docs.len() + label_docs.len() + no_card.len(),
                     missing_docs.len(),
@@ -476,6 +498,16 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                     no_card.len()
                 ));
             }
+        }
+        let epic_bad = epic_missing.len() + epic_label.len() + epic_no_card.len();
+        if epic_bad > 0 {
+            report.info(format!(
+                "{epic_bad} non-leaf open task(s) have no usable detail card \
+                 ({} missing path, {} label, {} empty); readiness backlog, not schedulable",
+                epic_missing.len(),
+                epic_label.len(),
+                epic_no_card.len()
+            ));
         }
     }
 
@@ -586,7 +618,9 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
     // binary is a classic migration failure.
     let exe = std::env::current_exe().ok();
     match which("w1mer") {
-        None => report.warn("w1mer is not on PATH; agents will not find the CLI"),
+        None => report.warn(
+            "w1mer is not on PATH; add ~/.local/bin to PATH or run `w1mer install` so agents can find the CLI",
+        ),
         Some(found) => {
             let same = match (&exe, found.canonicalize()) {
                 (Some(a), Ok(b)) => a.canonicalize().map(|a| a == b).unwrap_or(false),
@@ -699,7 +733,7 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                         report.warn(format!("artifact_registry.yaml: {w}"));
                     }
                     if verbose {
-                        report.warn(format!("artifact registry: {} rule(s)", parsed.rules.len()));
+                        report.info(format!("artifact registry: {} rule(s)", parsed.rules.len()));
                     }
                 }
             },
@@ -719,7 +753,7 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
         if !schema.hooks.batch_end.is_empty() {
             parts.push(format!("batch_end: {}", schema.hooks.batch_end.join("; ")));
         }
-        report.warn(format!("batch hooks ({})", parts.join(", ")));
+        report.info(format!("batch hooks ({})", parts.join(", ")));
     }
 
     Ok(report)

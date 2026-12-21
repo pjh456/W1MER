@@ -159,6 +159,8 @@ w1mer staleness [--report|--touched|--touch <doc>] [--json]
 w1mer delta -m <module> "..."                   # append one architecture-impact delta
 w1mer sync [--apply]                            # compact deltas into module codebase docs
 w1mer doctor [--verbose] [--fix]; w1mer gate [--phase batch_start|batch_end]
+                                                # doctor: INFO facts don't count as warnings;
+                                                # leaf-only missing-card warnings
 w1mer archive [--keep-recent N] [--dry-run]     # move closed trees into tasks_archive/
 w1mer artifact-init; w1mer mcp; w1mer require --min <version>
 ```
