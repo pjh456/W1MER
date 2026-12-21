@@ -101,11 +101,13 @@ w1mer roadmap trim [--check|--apply] [--json]
                                    # its first sentence within 240 chars, rebuilds the
                                    # graph and verifies every moved text is findable in
                                    # its task file
-w1mer roadmap export [--out <path>]
+w1mer roadmap export [--out <path>] [--check]
                                    # regenerate the ROADMAP.md view from .w1mer/tasks/;
                                    # section order from tasks/sections.txt, open tasks
                                    # first by (defer desc, id asc); without --out it
-                                   # prints to stdout
+                                   # prints to stdout; --check compares the generated
+                                   # view with the file on disk (read-only, exit 1 when
+                                   # stale) and never writes
 w1mer roadmap migrate
                                    # one-time table split: every row of ROADMAP.md /
                                    # ROADMAP_ARCHIVE.md becomes a task.toml in the
@@ -256,8 +258,11 @@ through the CLI. See `references/scheduling.md` (Batch lifecycle) for the
 protocol and the completeness gate.
 
 Cell escaping: `w1mer roadmap export` escapes pipeline and backslash
-characters in the Markdown view, so titles/effects may contain `|`. Never
-hand-edit `ROADMAP.md` or `task.toml` — go through the CLI.
+characters in the Markdown view, so titles/effects may contain `|`. `w1mer
+roadmap export --check` compares that view with the on-disk `ROADMAP.md`
+(default) or the `--out` path and exits 1 with a concise message when stale;
+it is read-only. Never hand-edit `ROADMAP.md` or `task.toml` — go through the
+CLI.
 
 ## CLI defaults
 

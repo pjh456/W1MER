@@ -141,7 +141,7 @@ w1mer set task <id> --state <state> [--effect "..."] [--section <s>]
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--full] [--id <id>]
 w1mer defer <id>                                # a task was skipped (promotion step)
 w1mer re-rank                                   # re-sort the task tree by (defer desc, id asc)
-w1mer roadmap trim|export|migrate               # budgets, export view, one-time table split
+w1mer roadmap trim|export|migrate               # budgets, export view (--check read-only), one-time table split
 w1mer retitle [--check|--apply]                 # legacy frontmatter/filename migration
 w1mer relocate --plan|--apply                   # retire series dirs into the task tree
 w1mer lint [--json]                             # task-side doc templates

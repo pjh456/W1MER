@@ -2152,6 +2152,58 @@ fn staleness_reports_touched_and_touches() {
     assert!(f.w1mer_log().contains("staleness: touch detail/01.md"));
 }
 
+#[test]
+fn roadmap_export_check_passes_when_synced_and_fails_without_writing_on_drift() {
+    let f = Fixture::new();
+
+    // The fresh scaffold's ROADMAP.md already matches the empty export view.
+    let fresh = f.ok(&["roadmap", "export", "--check"]);
+    assert!(fresh.contains("up to date"), "{fresh}");
+    assert!(fresh.contains("0 task(s)"), "{fresh}");
+
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["roadmap", "export", "--out", ".w1mer/ROADMAP.md"]);
+    let synced = f.read(".w1mer/ROADMAP.md");
+    let out = f.ok(&["roadmap", "export", "--check"]);
+    assert!(out.contains("up to date"), "{out}");
+    assert!(out.contains("1 task(s)"), "{out}");
+
+    // Mutate task.toml directly, leaving ROADMAP.md stale.
+    let task_path = ".w1mer/tasks/01/task.toml";
+    let task_before = f
+        .read(task_path)
+        .replace("title = \"任务\"", "title = \"改过的标题\"");
+    f.write(task_path, &task_before);
+    let stale_bytes = f.read(".w1mer/ROADMAP.md");
+    let nested_head = f.w1mer_git(&["rev-parse", "HEAD"]);
+    let nested_status = f.w1mer_git(&["status", "--porcelain"]);
+
+    let check = f.run(&["roadmap", "export", "--check"]);
+    assert!(!check.status.success(), "--check must fail on drift");
+    let stdout = String::from_utf8_lossy(&check.stdout);
+    assert!(stdout.contains(".w1mer/ROADMAP.md"), "{stdout}");
+    assert!(stdout.contains("stale"), "{stdout}");
+    // The check is read-only: no file bytes, nested worktree, or commit move.
+    assert_eq!(f.read(".w1mer/ROADMAP.md"), stale_bytes);
+    assert_eq!(f.read(task_path), task_before);
+    assert_eq!(f.w1mer_git(&["rev-parse", "HEAD"]), nested_head);
+    assert_eq!(f.w1mer_git(&["status", "--porcelain"]), nested_status);
+
+    // Regenerating the export makes --check pass again and picks up the title.
+    f.ok(&["roadmap", "export", "--out", ".w1mer/ROADMAP.md"]);
+    let regenerated = f.read(".w1mer/ROADMAP.md");
+    assert!(regenerated.contains("改过的标题"), "{regenerated}");
+    assert_ne!(regenerated, synced);
+    let again = f.ok(&["roadmap", "export", "--check"]);
+    assert!(again.contains("up to date"), "{again}");
+
+    // --out selects the checked target instead of the default view.
+    f.ok(&["roadmap", "export", "--out", "custom-roadmap.md"]);
+    let custom = f.ok(&["roadmap", "export", "--check", "--out", "custom-roadmap.md"]);
+    assert!(custom.contains("custom-roadmap.md"), "{custom}");
+    assert!(custom.contains("up to date"), "{custom}");
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());

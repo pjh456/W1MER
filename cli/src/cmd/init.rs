@@ -79,10 +79,13 @@ mod tests {
         assert!(tmp.path().join(".w1mer/tasks/.gitkeep").exists());
         assert!(tmp.path().join(".w1mer/schema.yaml").exists());
         assert!(tmp.path().join(".w1mer/codebase/INDEX.md").exists());
-        let name = tmp.path().file_name().unwrap().to_str().unwrap();
         let roadmap = std::fs::read_to_string(tmp.path().join(".w1mer/ROADMAP.md")).unwrap();
-        assert!(roadmap.contains(&format!("# {name} — Roadmap")));
-        assert!(!roadmap.contains("{project}"));
+        assert_eq!(
+            roadmap,
+            "# Roadmap（tasks/ 导出视图）\n\n\
+             > 本文件由 `w1mer roadmap export` 从 `.w1mer/tasks/` 生成，是只读视图：\n\
+             > 改任务请走 CLI（`set`/`new`/`defer`），不要手改本文件。\n"
+        );
         // The archive is a repo from the first init on.
         assert!(tmp.path().join(".w1mer/.git").exists());
 

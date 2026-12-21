@@ -5,21 +5,24 @@
 //! `tasks/sections.txt` order; within a section, open tasks come first
 //! (defer desc, id asc) and closed tasks sink (id asc). The defer cell is
 //! printed only for a non-zero counter. `--out` writes the file; without it
-//! the view prints to stdout.
+//! the view prints to stdout. `--check` compares the generated view with the
+//! target file on disk and never writes anything.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 use crate::schema::Schema;
 use crate::tasks::{self, Task};
-use crate::util::{esc_cell, write_atomic};
+use crate::util::{esc_cell, write_atomic, PLANNING_DIR};
 
 pub struct ExportArgs {
     /// Write the view to this file instead of printing it.
     pub out: Option<PathBuf>,
+    /// Compare the view with the file on disk and change nothing.
+    pub check: bool,
 }
 
-pub fn run(cwd: &Path, schema: &Schema, args: &ExportArgs) -> Result<()> {
+pub fn run(cwd: &Path, schema: &Schema, args: &ExportArgs) -> Result<i32> {
     let open_states = schema
         .types
         .get("task")
@@ -28,6 +31,9 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ExportArgs) -> Result<()> {
     let all = tasks::load_all(cwd)?;
     let ordered = tasks::ordered(all, true, &[], open_states, &tasks::section_order(cwd));
     let text = render_view(&ordered, open_states);
+    if args.check {
+        return check_view(cwd, &ordered, &text, args.out.as_deref());
+    }
     match &args.out {
         Some(path) => {
             write_atomic(path, &text)?;
@@ -35,7 +41,47 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ExportArgs) -> Result<()> {
         }
         None => print!("{text}"),
     }
-    Ok(())
+    Ok(0)
+}
+
+/// Read-only drift check for the export view. The target is `--out` when
+/// given, else `.w1mer/ROADMAP.md`.
+fn check_view(cwd: &Path, ordered: &[Task], expected: &str, out: Option<&Path>) -> Result<i32> {
+    let (path, shown) = match out {
+        Some(path) => (path.to_path_buf(), path.display().to_string()),
+        None => (
+            cwd.join(PLANNING_DIR).join("ROADMAP.md"),
+            format!("{PLANNING_DIR}/ROADMAP.md"),
+        ),
+    };
+    let current = match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e).with_context(|| format!("cannot read {}", path.display()));
+        }
+    };
+    if current.as_deref() == Some(expected) {
+        println!(
+            "roadmap export check: {shown} is up to date ({} task(s))",
+            ordered.len()
+        );
+        return Ok(0);
+    }
+    let detail = match &current {
+        Some(text) => format!(
+            "{} line(s) on disk vs {} generated from {} task(s)",
+            text.lines().count(),
+            expected.lines().count(),
+            ordered.len()
+        ),
+        None => format!("missing ({} task(s) would be exported)", ordered.len()),
+    };
+    println!(
+        "roadmap export check: {shown} is stale: {detail}; regenerate with \
+         `w1mer roadmap export --out {shown}`"
+    );
+    Ok(1)
 }
 
 /// The view text: a header note, then one section block per section.

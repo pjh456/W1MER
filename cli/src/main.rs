@@ -399,6 +399,9 @@ enum RoadmapCmd {
         /// Write the view to this file instead of printing it
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
+        /// Compare the generated view with the file on disk (read-only; exit 1 when stale)
+        #[arg(long)]
+        check: bool,
     },
     /// One-time migration: split ROADMAP.md / ROADMAP_ARCHIVE.md tables into
     /// the nested .w1mer/tasks/ tree. Every level materializes its own
@@ -717,8 +720,15 @@ fn real_main() -> Result<i32> {
                     },
                 )
             }
-            RoadmapCmd::Export { out } => {
-                cmd::export::run(&cwd, &schema, &cmd::export::ExportArgs { out: out.clone() })?
+            RoadmapCmd::Export { out, check } => {
+                return cmd::export::run(
+                    &cwd,
+                    &schema,
+                    &cmd::export::ExportArgs {
+                        out: out.clone(),
+                        check: *check,
+                    },
+                )
             }
             RoadmapCmd::Migrate => cmd::migrate::run(&cwd, &schema)?,
         },
