@@ -353,6 +353,13 @@ pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Resul
             if !seen.insert(path.clone()) {
                 continue;
             }
+            // The root mapping also applies to explicit --doc paths: a
+            // delta log referenced by several tasks is not "ambiguous",
+            // it simply moves to the archive root.
+            if path.file_name().and_then(|n| n.to_str()) == Some("CHANGES.md") {
+                moves.push(changes_move(&root, &path, series));
+                continue;
+            }
             let keys: Vec<&str> = match &tname {
                 Some(t) => vec![t.as_str(), series.as_str()],
                 None => vec![series.as_str()],
@@ -379,13 +386,7 @@ pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Resul
                     .unwrap_or("")
                     .to_string();
                 if name == "CHANGES.md" {
-                    moves.push(Move {
-                        source: rel_of(&root, &path),
-                        series: series.clone(),
-                        task: None,
-                        target: "CHANGES.md".to_string(),
-                        note: "changes",
-                    });
+                    moves.push(changes_move(&root, &path, series.clone()));
                     continue;
                 }
                 let residual = residual_by_config(schema, &[&series, &tdef.dir]);
@@ -402,6 +403,19 @@ pub fn plan_moves(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Resul
         }
     }
     Ok(moves)
+}
+
+/// The CHANGES.md special case: a series delta log moves to the archive
+/// root whatever mode discovered it (full scope or an explicit `--doc`),
+/// so the root mapping never depends on the scope branch.
+fn changes_move(root: &Path, path: &Path, series: String) -> Move {
+    Move {
+        source: rel_of(root, path),
+        series,
+        task: None,
+        target: "CHANGES.md".to_string(),
+        note: "changes",
+    }
 }
 
 /// One doc's plan row: attribution, target slot, residual landing.
@@ -1004,5 +1018,50 @@ mod tests {
         assert_eq!(f.note, "ok");
         assert_eq!(e.target, f.target);
         assert_eq!(e.note, f.note);
+    }
+
+    #[test]
+    fn explicit_doc_changes_log_maps_to_the_archive_root() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        // Two tasks reference the same delta log: the attribution heuristic
+        // calls it ambiguous and apply would skip it. The root mapping must
+        // fire for explicit --doc paths too.
+        register(cwd, "12", Some("detail/CHANGES.md"));
+        register(cwd, "13", Some("detail/CHANGES.md"));
+        // The fresh scaffold's root CHANGES.md steps aside so the move has
+        // somewhere to land.
+        std::fs::remove_file(cwd.join(PLANNING_DIR).join("CHANGES.md")).ok();
+        let log = cwd.join(PLANNING_DIR).join("detail").join("CHANGES.md");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(log, "# C\n").unwrap();
+        let moves = plan_moves(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &args_doc(true, "detail/CHANGES.md"),
+        )
+        .unwrap();
+        let m = moves
+            .iter()
+            .find(|m| m.source == "detail/CHANGES.md")
+            .unwrap();
+        assert_eq!(m.note, "changes");
+        assert_eq!(m.target, "CHANGES.md");
+        // Apply lands the single doc at the archive root.
+        run(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &RelocateArgs {
+                plan: false,
+                apply: true,
+                series: None,
+                docs: vec!["detail/CHANGES.md"],
+                json: false,
+                no_verify: false,
+            },
+        )
+        .unwrap();
+        assert!(cwd.join(PLANNING_DIR).join("CHANGES.md").is_file());
+        assert!(!cwd.join(PLANNING_DIR).join("detail/CHANGES.md").exists());
     }
 }
