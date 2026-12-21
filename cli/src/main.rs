@@ -210,6 +210,12 @@ enum Cmd {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+        /// Full task rows (star marker, defer column, untruncated titles)
+        #[arg(long)]
+        full: bool,
+        /// Print one task's full row (title, doc, state, defer, effect)
+        #[arg(long, value_name = "ID")]
+        id: Option<String>,
     },
     /// Increment a task row's defer counter (it was skipped)
     Defer { id: String },
@@ -500,6 +506,8 @@ fn real_main() -> Result<i32> {
             reviewed,
             include_frozen,
             json,
+            full,
+            id,
         } => {
             let shown = cmd::roadmap_cmds::shown_states(*all, *todo, *done, *issue, *reviewed);
             cmd::list::run_list(
@@ -509,6 +517,8 @@ fn real_main() -> Result<i32> {
                 &shown,
                 *include_frozen,
                 *json,
+                *full,
+                id.as_deref(),
             )?
         }
         Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,

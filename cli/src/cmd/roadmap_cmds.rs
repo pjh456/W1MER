@@ -327,11 +327,17 @@ pub fn shown_states(
     out
 }
 
+/// Task rows in the human `list` view.
+///
+/// The default line is the read-budget form: id, state, and the title cut
+/// to 60 characters. `full` restores the old view with the star marker,
+/// the defer column and untruncated titles.
 pub fn print_tasks(
     cwd: &Path,
     schema: &Schema,
     shown: &[&str],
     include_frozen: bool,
+    full: bool,
 ) -> Result<()> {
     let road = roadmap_path(cwd);
     if !road.exists() {
@@ -355,6 +361,15 @@ pub fn print_tasks(
     let open_states = task_open_states(schema);
     let mut starred = false;
     for row in rows {
+        if !full {
+            println!(
+                "  {:<8} {:<10} {}",
+                row.id,
+                row.status(),
+                crate::util::truncate_chars(row.title(), 60)
+            );
+            continue;
+        }
         let star = if !starred && row.is_open_in(open_states) {
             starred = true;
             "*"

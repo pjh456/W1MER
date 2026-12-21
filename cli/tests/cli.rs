@@ -123,8 +123,10 @@ fn init_and_create_entries() {
     f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
     f.ok(&["new", "review", "--parent", "01"]);
     let list = f.ok(&["list"]);
-    assert!(list.contains("*  01"));
+    assert!(list.contains("01"));
     assert!(list.contains("01.1"));
+    assert!(!list.contains("*  01"), "the star marker moved to --full");
+    assert!(f.ok(&["list", "--full"]).contains("*  01"));
     assert!(f.exists(".w1mer/detail/01_方案.md"));
     assert!(f.exists(".w1mer/review/R_01.md"));
     let road = f.read(".w1mer/ROADMAP.md");
@@ -132,6 +134,52 @@ fn init_and_create_entries() {
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
     assert_eq!(json["tasks"][0]["id"], "01");
     assert_eq!(json["types"]["detail"][0]["id"], "01");
+}
+
+#[test]
+fn list_short_default_full_and_id_views() {
+    let f = Fixture::new();
+    let long_title = "性".repeat(80);
+    f.ok(&["new", "task", "--section", "perf", "--title", &long_title]);
+    f.ok(&["set", "task", "01", "--effect", "第一个。还有第二句"]);
+    f.ok(&["defer", "01"]);
+
+    // Default: id + state + 60-character title, nothing else.
+    let list = f.ok(&["list"]);
+    let cut = format!("{}…", "性".repeat(60));
+    assert!(list.contains(&cut), "{list}");
+    assert!(
+        !list.contains(&long_title),
+        "default must truncate the title"
+    );
+    assert!(
+        !list.contains("defer="),
+        "short form drops the defer column"
+    );
+    assert!(
+        !list.contains("还有第二句"),
+        "list never prints effect bodies"
+    );
+
+    // --full restores the old detail view.
+    let full = f.ok(&["list", "--full"]);
+    assert!(full.contains(&long_title), "{full}");
+    assert!(full.contains("defer=1"), "{full}");
+    assert!(full.contains("*  01"), "{full}");
+
+    // --id prints one full row, effect included.
+    let one = f.ok(&["list", "--id", "01"]);
+    assert!(one.contains(&long_title), "{one}");
+    assert!(one.contains("第一个。还有第二句"), "{one}");
+    assert!(one.contains("state:  todo"), "{one}");
+    assert!(one.contains("defer:  1"), "{one}");
+    let err = f.fail(&["list", "--id", "99"]);
+    assert!(err.contains("not found"), "{err}");
+
+    // --json keeps every field regardless of the short default.
+    let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
+    assert_eq!(json["tasks"][0]["title"], long_title);
+    assert_eq!(json["tasks"][0]["defer"], 1);
 }
 
 #[test]

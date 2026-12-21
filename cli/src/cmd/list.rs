@@ -1,6 +1,11 @@
 //! `list`: human and JSON views over the archive.
+//!
+//! The human task view is the read path of a long ROADMAP, so it stays on a
+//! hard budget: one short line per row by default, `--full` for the old
+//! detail view, `--id` for a single full row. `--json` is machine-facing
+//! and keeps every field.
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use std::path::Path;
 
 use super::codebase::codebase_modules;
@@ -16,7 +21,13 @@ pub fn run_list(
     shown: &[&str],
     include_frozen: bool,
     json: bool,
+    full: bool,
+    id: Option<&str>,
 ) -> Result<()> {
+    if let Some(id) = id {
+        return print_task_full(cwd, id);
+    }
+
     let types: Vec<(&String, &TypeDef)> = match kind {
         Some(k) => {
             let t = schema.type_def(k)?;
@@ -102,7 +113,7 @@ pub fn run_list(
 
     for (name, tdef) in types {
         if name == "task" {
-            crate::cmd::roadmap_cmds::print_tasks(cwd, schema, shown, include_frozen)?;
+            crate::cmd::roadmap_cmds::print_tasks(cwd, schema, shown, include_frozen, full)?;
             continue;
         }
         let files = collect_files(cwd, tdef)?;
@@ -151,4 +162,37 @@ pub fn run_list(
         }
     }
     Ok(())
+}
+
+/// Full text of one task row: every cell, the Effect column included.
+///
+/// `archive` moves closed rows to `ROADMAP_ARCHIVE.md`, so a lookup of an
+/// archived task keeps working.
+fn print_task_full(cwd: &Path, id: &str) -> Result<()> {
+    let row = task_row(cwd, id)
+        .ok_or_else(|| anyhow!("task {id} not found in ROADMAP.md or ROADMAP_ARCHIVE.md"))?;
+    println!("task {} [{}]", row.id, row.section);
+    println!("  title:  {}", row.title());
+    println!("  doc:    {}", row.doc());
+    println!("  state:  {}", row.status());
+    println!("  defer:  {}", row.defer());
+    println!("  effect: {}", row.cells[4]);
+    Ok(())
+}
+
+/// A task row by id, live roadmap first, archive as fallback.
+pub(crate) fn task_row(cwd: &Path, id: &str) -> Option<crate::roadmap::TaskRow> {
+    for name in ["ROADMAP.md", "ROADMAP_ARCHIVE.md"] {
+        let path = cwd.join(PLANNING_DIR).join(name);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(row) = crate::roadmap::all_rows(&text)
+            .into_iter()
+            .find(|r| r.id == id)
+        {
+            return Some(row);
+        }
+    }
+    None
 }

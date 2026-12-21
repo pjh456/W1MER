@@ -55,6 +55,7 @@ Everything the Python CLI did, plus:
 | `require --min X.Y.Z` | Skill/binary drift guard: a stale binary fails loudly instead of silently missing a subcommand. |
 | `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |
 | `list/show/commits --json` | Machine-readable views for orchestrators, editor plugins and CI. `list` returns tasks + typed entries; `show --files` returns add/delete counts; `commits` returns hash/subject. |
+| `list --full / --id <id>` | Read-budget guard for long ROADMAPs: the default task line is `id state <60-char title>`; `--full` restores the old view (star marker, defer column, untruncated titles); `--id <id>` prints one full row (title, doc, state, defer, effect), archived rows included. `--json` and the state filters are unchanged. |
 
 ### Optional schema keys
 

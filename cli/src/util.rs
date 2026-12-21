@@ -107,6 +107,19 @@ pub fn esc_cell(s: &str) -> String {
     s.replace('\\', "\\\\").replace('|', "\\|")
 }
 
+/// First `n` characters of `s`, with a trailing ellipsis when truncated.
+///
+/// Counting characters (not bytes) keeps CJK titles at a stable visual
+/// length; the read paths (`list`, `brief`, `show --brief`) share this.
+pub fn truncate_chars(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(n).collect();
+    out.push('…');
+    out
+}
+
 /// Split a table row's inner text on unescaped `|`, unescaping cells.
 pub fn split_cells(s: &str) -> Vec<String> {
     let mut cells = Vec::new();
