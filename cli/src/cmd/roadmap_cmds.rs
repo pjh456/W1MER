@@ -7,6 +7,10 @@ use crate::schema::Schema;
 use crate::util::{write_atomic, PLANNING_DIR};
 use crate::wstore;
 
+/// The Effect cell holds the first-sentence conclusion only; the full data
+/// belongs in the row's Doc document. Same budget as `roadmap trim`.
+const EFFECT_MAX_CHARS: usize = 240;
+
 pub fn roadmap_path(cwd: &Path) -> std::path::PathBuf {
     cwd.join(PLANNING_DIR).join("ROADMAP.md")
 }
@@ -155,6 +159,15 @@ pub fn auto_reopen_ancestors(
 }
 
 pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Result<()> {
+    if let Some(effect) = args.effect {
+        let n = effect.chars().count();
+        if n > EFFECT_MAX_CHARS {
+            bail!(
+                "effect is {n} chars (max {EFFECT_MAX_CHARS}); \
+                 数据写进 Doc 文档，effect 只留首句结论"
+            );
+        }
+    }
     if args.state.is_none()
         && args.effect.is_none()
         && args.doc.is_none()
@@ -459,4 +472,62 @@ pub fn open_epics(cwd: &Path, schema: &Schema) -> Result<Vec<String>> {
         })
         .map(|r| r.id.clone())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Schema;
+
+    fn scaffold() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::cmd::init::run(tmp.path()).unwrap();
+        tmp
+    }
+
+    fn set_args<'a>(id: &'a str, effect: Option<&'a str>) -> SetTaskArgs<'a> {
+        SetTaskArgs {
+            id,
+            state: None,
+            effect,
+            section: None,
+            register_if_missing: false,
+            title: None,
+            doc: None,
+            auto_close: false,
+        }
+    }
+
+    #[test]
+    fn effect_over_240_is_rejected_and_the_limit_passes() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "01",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("测试任务"),
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+        let long = "效".repeat(241);
+        let err = run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &set_args("01", Some(&long)),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("数据写进 Doc 文档"), "{err}");
+        let ok = "效".repeat(240);
+        run_set_task(cwd, &Schema::load(cwd).unwrap(), &set_args("01", Some(&ok))).unwrap();
+        let text = std::fs::read_to_string(roadmap_path(cwd)).unwrap();
+        assert!(text.contains(&ok), "{text}");
+    }
 }

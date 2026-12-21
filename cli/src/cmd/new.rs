@@ -9,6 +9,10 @@ use crate::schema::Schema;
 use crate::util::{slugify, write_atomic, PLANNING_DIR};
 use crate::wstore;
 
+/// Title budget: one conclusion-style line; the details belong in the doc.
+/// Same limit the retitle contract and `roadmap trim` enforce.
+const TITLE_MAX_CHARS: usize = 80;
+
 pub struct NewArgs<'a> {
     pub kind: &'a str,
     pub parent: Option<&'a str>,
@@ -21,6 +25,15 @@ pub struct NewArgs<'a> {
 }
 
 pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
+    if let Some(title) = args.title {
+        let n = title.chars().count();
+        if n > TITLE_MAX_CHARS {
+            bail!(
+                "title is {n} chars (max {TITLE_MAX_CHARS}); \
+                 一句话结论进标题，细节写进 Doc 文档"
+            );
+        }
+    }
     let tdef = schema.type_def(args.kind)?;
     if args.kind == "task" {
         return new_task(cwd, schema, args);
@@ -255,5 +268,46 @@ mod tests {
             );
         }
         assert_eq!(frontmatter::get(&meta, "task"), Some(""));
+    }
+
+    #[test]
+    fn new_title_over_80_is_rejected_and_the_limit_passes() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let schema = Schema::load(cwd).unwrap();
+        let long = "题".repeat(81);
+        let err = run_new(
+            cwd,
+            &schema,
+            &NewArgs {
+                kind: "detail",
+                parent: None,
+                title: Some(&long),
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("80"), "{err}");
+        let ok = "题".repeat(80);
+        run_new(
+            cwd,
+            &schema,
+            &NewArgs {
+                kind: "detail",
+                parent: None,
+                title: Some(&ok),
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap();
+        assert!(cwd.join(".w1mer/detail/01.md").exists());
     }
 }
