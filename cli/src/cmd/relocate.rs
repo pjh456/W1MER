@@ -76,8 +76,8 @@ pub struct Move {
     pub target: String,
     /// `ok`, `residual` (schema `series:` residual or no task edge),
     /// `ambiguous` (multiple candidate tasks; skipped at apply unless
-    /// `--no-verify`), `already` (source gone, target taken) or `changes`
-    /// (the CHANGES.md log).
+    /// `--no-verify`), `already` (source gone or the doc already sits at
+    /// its residual landing), `changes` (the CHANGES.md log).
     pub note: &'static str,
 }
 
@@ -285,7 +285,9 @@ fn role_basis(schema: &Schema, series: &str) -> String {
 /// Resolve a `--doc` argument to a path under the planning root. The series
 /// label is the first path segment when it is a declared type's directory
 /// (else `other`); the declared type name comes along when there is one,
-/// so disposition and role lookups see the same keys in every mode.
+/// so disposition and role lookups see the same keys in every mode. A doc
+/// already in the residual directory carries its series in the second
+/// segment (`docs/<series>/<file>`): the landing zone is not a series.
 fn resolve_doc(
     cwd: &Path,
     root: &Path,
@@ -306,15 +308,21 @@ fn resolve_doc(
         .unwrap_or(&path)
         .to_string_lossy()
         .replace('\\', "/");
-    let dir = rel.split('/').next().unwrap_or("").to_string();
-    // The first segment is the series dir only when it is a declared type.
+    let mut segments = rel.split('/').filter(|s| !s.is_empty());
+    let first = segments.next().unwrap_or("");
+    let dir = if first == RESIDUAL_DIR {
+        segments.next().unwrap_or("other")
+    } else {
+        first
+    };
+    // The segment is the series dir only when it is a declared type.
     let tname = schema
         .ordered_types()
         .iter()
         .find(|(name, tdef)| *name != "task" && tdef.dir == dir)
         .map(|(name, _)| name.to_string());
-    let series = if tname.is_some() {
-        dir
+    let series = if tname.is_some() || first != RESIDUAL_DIR {
+        dir.to_string()
     } else {
         "other".to_string()
     };
@@ -431,48 +439,48 @@ fn plan_one(
     let source = rel_of(root, &path);
     let (meta, _) = frontmatter::read(&path)?;
     let (task, ambiguous) = ctx.attribute(&source, &path, &meta);
-    let target = if residual || task.is_none() {
-        residual_target(root, &source)
-    } else {
-        let tid = task.clone().unwrap();
-        let key = (tid.clone(), role.to_string());
-        let used = *slots.get(&key).unwrap_or(&0);
-        slots.insert(key, used + 1);
-        let tdir = tasks::tree_under(&root.join(tasks::TASKS_DIR), &tid);
-        // Existing files keep their numbers; the batch continues after them.
-        let mut n = 1usize;
-        loop {
-            let name = if n == 1 {
-                format!("{role}.md")
-            } else {
-                format!("{role}-{n}.md")
-            };
-            if !tdir.join(&name).exists() && n > used {
-                return Ok(Move {
-                    source,
-                    series,
-                    task: Some(tid.clone()),
-                    target: format!("tasks/{}/{}", tid.replace('.', "/"), name),
-                    note: if ambiguous { "ambiguous" } else { "ok" },
-                });
-            }
-            n += 1;
+    if residual || task.is_none() {
+        let target = residual_target(root, &source);
+        // The doc already sits at its residual landing: nothing to move.
+        let note = if target == source {
+            "already"
+        } else if ambiguous {
+            "ambiguous"
+        } else {
+            "residual"
+        };
+        return Ok(Move {
+            source,
+            series,
+            task,
+            target,
+            note,
+        });
+    }
+    let tid = task.clone().unwrap();
+    let key = (tid.clone(), role.to_string());
+    let used = *slots.get(&key).unwrap_or(&0);
+    slots.insert(key, used + 1);
+    let tdir = tasks::tree_under(&root.join(tasks::TASKS_DIR), &tid);
+    // Existing files keep their numbers; the batch continues after them.
+    let mut n = 1usize;
+    loop {
+        let name = if n == 1 {
+            format!("{role}.md")
+        } else {
+            format!("{role}-{n}.md")
+        };
+        if !tdir.join(&name).exists() && n > used {
+            return Ok(Move {
+                source,
+                series,
+                task: Some(tid.clone()),
+                target: format!("tasks/{}/{}", tid.replace('.', "/"), name),
+                note: if ambiguous { "ambiguous" } else { "ok" },
+            });
         }
-    };
-    let note = if ambiguous {
-        "ambiguous"
-    } else if residual || task.is_none() {
-        "residual"
-    } else {
-        "ok"
-    };
-    Ok(Move {
-        source,
-        series,
-        task,
-        target,
-        note,
-    })
+        n += 1;
+    }
 }
 
 fn rel_of(root: &Path, path: &Path) -> String {
@@ -483,10 +491,17 @@ fn rel_of(root: &Path, path: &Path) -> String {
 }
 
 /// The residual landing of a doc: `docs/<series>/<file>`, numbered on a
-/// collision.
+/// collision. A doc already under `docs/` keeps its series segment, so the
+/// landing of a landed doc is its own path.
 fn residual_target(root: &Path, source: &str) -> String {
     let path = root.join(source);
-    let series = source.split('/').next().unwrap_or("");
+    let mut segments = source.split('/').filter(|s| !s.is_empty());
+    let first = segments.next().unwrap_or("");
+    let series = if first == RESIDUAL_DIR {
+        segments.next().unwrap_or("misc")
+    } else {
+        first
+    };
     let file = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -503,7 +518,7 @@ fn residual_target(root: &Path, source: &str) -> String {
             format!("{stem}-{n}{ext}")
         };
         let target = format!("{RESIDUAL_DIR}/{series}/{name}");
-        if !root.join(&target).exists() {
+        if !root.join(&target).exists() || target == source {
             return target;
         }
         n += 1;
@@ -577,6 +592,11 @@ fn apply(cwd: &Path, schema: &Schema, args: &RelocateArgs<'_>) -> Result<()> {
     for m in &moves {
         let src = root.join(&m.source);
         if !src.is_file() {
+            already += 1;
+            continue;
+        }
+        // The doc already sits at its residual landing: nothing to do.
+        if m.note == "already" {
             already += 1;
             continue;
         }
@@ -1018,6 +1038,49 @@ mod tests {
         assert_eq!(f.note, "ok");
         assert_eq!(e.target, f.target);
         assert_eq!(e.note, f.note);
+    }
+
+    #[test]
+    fn landed_residual_docs_keep_their_series_and_are_already() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        add_series_cfg(cwd, "\nseries:\n  perf: residual\n");
+        register(cwd, "12", None);
+        // The log already sits at its residual landing and carries a task
+        // edge: the config keeps it residual (config beats the edge) and
+        // the plan reports it as already there — no churn, no `docs/docs/`.
+        write_doc(cwd, "docs/performance/PERF_01.md", "12", "");
+        let moves = plan_moves(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &args_doc(true, "docs/performance/PERF_01.md"),
+        )
+        .unwrap();
+        let m = moves
+            .iter()
+            .find(|m| m.source == "docs/performance/PERF_01.md")
+            .unwrap();
+        assert_eq!(m.series, "performance");
+        assert_eq!(m.target, "docs/performance/PERF_01.md");
+        assert_eq!(m.note, "already");
+        // Apply is a no-op on a landed doc.
+        run(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &RelocateArgs {
+                plan: false,
+                apply: true,
+                series: None,
+                docs: vec!["docs/performance/PERF_01.md"],
+                json: false,
+                no_verify: false,
+            },
+        )
+        .unwrap();
+        assert!(cwd
+            .join(PLANNING_DIR)
+            .join("docs/performance/PERF_01.md")
+            .is_file());
     }
 
     #[test]
