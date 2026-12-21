@@ -3,10 +3,12 @@
 //! `ROADMAP.md` is an export view since 0.5.0, never the fact source: this
 //! command regenerates its table from the task tree. Sections follow
 //! `tasks/sections.txt` order; within a section, open tasks come first
-//! (defer desc, id asc) and closed tasks sink (id asc). The defer cell is
-//! printed only for a non-zero counter. `--out` writes the file; without it
-//! the view prints to stdout. `--check` compares the generated view with the
-//! target file on disk and never writes anything.
+//! (defer desc, id asc) and closed tasks sink (id asc). Every table keeps the
+//! six-column shape `# | Task | Doc | Status | Defer | Effect`; the defer
+//! cell is empty for a zero counter and the effect cell carries the task's
+//! effect summary. `--out` writes the file; without it the view prints to
+//! stdout. `--check` compares the generated view with the target file on disk
+//! and never writes anything.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -99,8 +101,8 @@ fn render_view(ordered: &[Task], open_states: &[String]) -> String {
             }
             out.push_str(&format!("## {}\n\n", t.section));
             out.push_str(&format!("<!-- w1mer:task:{} -->\n\n", t.section));
-            out.push_str("| # | Task | Doc | Status | Defer |\n");
-            out.push_str("|---|------|-----|--------|-------|\n");
+            out.push_str("| # | Task | Doc | Status | Defer | Effect |\n");
+            out.push_str("|---|------|-----|--------|-------|--------|\n");
             current = Some(&t.section);
         }
         out.push_str(&task_row(t, open_states));
@@ -109,20 +111,22 @@ fn render_view(ordered: &[Task], open_states: &[String]) -> String {
     out
 }
 
-/// One view row: id, title, state, doc, and the defer cell only when the
-/// counter is non-zero.
+/// One view row in the fixed six-column shape: id, title, doc, state, defer,
+/// effect. A zero defer stays an empty cell so the column count never shifts.
 fn task_row(t: &Task, open_states: &[String]) -> String {
     let _ = open_states;
     let title = esc_cell(&t.title);
     let doc = esc_cell(&t.doc);
-    if t.defer == 0 {
-        format!("| {} | {} | {} | {} |", t.id, title, t.state, doc)
+    let effect = esc_cell(&t.effect);
+    let defer = if t.defer == 0 {
+        String::new()
     } else {
-        format!(
-            "| {} | {} | {} | {} | {} |",
-            t.id, title, t.state, doc, t.defer
-        )
-    }
+        t.defer.to_string()
+    };
+    format!(
+        "| {} | {} | {} | {} | {} | {} |",
+        t.id, title, doc, t.state, defer, effect
+    )
 }
 
 #[cfg(test)]
@@ -145,31 +149,46 @@ mod tests {
     }
 
     #[test]
-    fn view_groups_sections_and_shows_defer_only_when_nonzero() {
+    fn view_groups_sections_with_six_columns_and_escaped_cells() {
         let open = vec!["todo".to_string(), "issue".to_string()];
-        let ordered = vec![
-            t("01", "bug", "todo", 2, "甲任务"),
-            t("02", "bug", "todo", 0, "乙任务|带竖线"),
-            t("03", "bug", "done", 0, "丙任务"),
-            t("04", "perf", "todo", 0, "丁任务"),
-        ];
+        let mut a = t("01", "bug", "todo", 2, "甲任务");
+        a.effect = "效果一".into();
+        let mut b = t("02", "bug", "todo", 0, "乙任务|带竖线");
+        b.effect = "效果|带竖线\\反斜杠".into();
+        let c = t("03", "bug", "done", 0, "丙任务");
+        let d = t("04", "perf", "todo", 0, "丁任务");
+        let ordered = vec![a, b, c, d];
         let text = render_view(&ordered, &open);
-        // Section order follows the input order; one table per section.
+        // Section order follows the input order; one six-column table per section.
         assert!(text.contains("## bug"), "{text}");
         assert!(text.contains("<!-- w1mer:task:bug -->"), "{text}");
         assert!(text.contains("## perf"), "{text}");
-        // The defer cell appears only for the non-zero counter; the pipe in
-        // the title is escaped.
         assert!(
-            text.contains("| 01 | 甲任务 | todo | detail/1.md | 2 |"),
+            text.contains("| # | Task | Doc | Status | Defer | Effect |"),
             "{text}"
         );
         assert!(
-            text.contains("| 02 | 乙任务\\|带竖线 | todo | detail/1.md |"),
+            text.contains("|---|------|-----|--------|-------|--------|"),
+            "{text}"
+        );
+        // Non-zero defer fills the fifth cell; effect is always the sixth.
+        assert!(
+            text.contains("| 01 | 甲任务 | detail/1.md | todo | 2 | 效果一 |"),
+            "{text}"
+        );
+        // Zero defer leaves an empty fifth cell, and title/doc/effect all escape
+        // pipes and backslashes.
+        assert!(
+            text.contains(
+                "| 02 | 乙任务\\|带竖线 | detail/1.md | todo |  | 效果\\|带竖线\\\\反斜杠 |"
+            ),
             "{text}"
         );
         assert!(!text.contains("| 0 |"), "{text}");
-        // Closed tasks keep their row (the view shows every state).
-        assert!(text.contains("| 03 | 丙任务 | done |"), "{text}");
+        // Closed tasks keep their row and an empty effect still ends the row.
+        assert!(
+            text.contains("| 03 | 丙任务 | detail/1.md | done |  |  |"),
+            "{text}"
+        );
     }
 }

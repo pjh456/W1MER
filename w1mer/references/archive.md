@@ -103,6 +103,8 @@ w1mer roadmap trim [--check|--apply] [--json]
                                    # its task file
 w1mer roadmap export [--out <path>] [--check]
                                    # regenerate the ROADMAP.md view from .w1mer/tasks/;
+                                   # each section is a six-column table
+                                   # (# | Task | Doc | Status | Defer | Effect);
                                    # section order from tasks/sections.txt, open tasks
                                    # first by (defer desc, id asc); without --out it
                                    # prints to stdout; --check compares the generated
@@ -257,9 +259,11 @@ role liveness, and timing. It is machine-maintained: agents only touch it
 through the CLI. See `references/scheduling.md` (Batch lifecycle) for the
 protocol and the completeness gate.
 
-Cell escaping: `w1mer roadmap export` escapes pipeline and backslash
-characters in the Markdown view, so titles/effects may contain `|`. `w1mer
-roadmap export --check` compares that view with the on-disk `ROADMAP.md`
+Cell escaping: `w1mer roadmap export` writes the fixed six-column table
+`| # | Task | Doc | Status | Defer | Effect |` and escapes pipeline and
+backslash characters in the title, doc and effect cells; a zero defer is an
+empty cell, not a missing column. `w1mer roadmap export --check` compares that
+view with the on-disk `ROADMAP.md`
 (default) or the `--out` path and exits 1 with a concise message when stale;
 it is read-only. Never hand-edit `ROADMAP.md` or `task.toml` — go through the
 CLI.

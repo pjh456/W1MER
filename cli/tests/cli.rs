@@ -2162,8 +2162,13 @@ fn roadmap_export_check_passes_when_synced_and_fails_without_writing_on_drift() 
     assert!(fresh.contains("0 task(s)"), "{fresh}");
 
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["set", "task", "01", "--effect", "效果摘要"]);
     f.ok(&["roadmap", "export", "--out", ".w1mer/ROADMAP.md"]);
     let synced = f.read(".w1mer/ROADMAP.md");
+    assert!(
+        synced.contains("| 01 | 任务 | — | todo |  | 效果摘要 |"),
+        "{synced}"
+    );
     let out = f.ok(&["roadmap", "export", "--check"]);
     assert!(out.contains("up to date"), "{out}");
     assert!(out.contains("1 task(s)"), "{out}");
