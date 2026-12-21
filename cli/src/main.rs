@@ -96,6 +96,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Hard-budget status card for sub-agent startup (<= 200 lines)
+    Brief,
     /// Show a task's committed diff (base..end) or a file at an endpoint
     Show {
         task: String,
@@ -377,6 +379,7 @@ fn real_main() -> Result<i32> {
         Cmd::RoleJoin { task, role } => cmd::batch_cmds::run_role_join(&cwd, task, role)?,
         Cmd::Status { json } => cmd::batch_cmds::run_status(&cwd, *json)?,
         Cmd::Next { json } => cmd::scheduler::run_next(&cwd, &schema, *json)?,
+        Cmd::Brief => cmd::brief::run_brief(&cwd, &schema)?,
         Cmd::Show {
             task,
             stat,

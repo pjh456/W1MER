@@ -183,6 +183,46 @@ fn list_short_default_full_and_id_views() {
 }
 
 #[test]
+fn brief_is_a_self_contained_status_card() {
+    let f = Fixture::new();
+    // 12 open tasks spread over two sections.
+    for i in 0..12 {
+        let section = if i % 2 == 0 { "perf" } else { "bug" };
+        f.ok(&["new", "task", "--section", section, "--title", &format!("任务{i}")]);
+    }
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "reviewer"]);
+
+    let out = f.ok(&["brief"]);
+    assert!(out.contains("current: 01"), "{out}");
+    assert!(out.contains("perf: 6"), "{out}");
+    assert!(out.contains("bug: 6"), "{out}");
+    assert!(out.contains("total: 12"), "{out}");
+    assert!(out.contains("roles: reviewer=ok"), "{out}");
+    // Oldest 10 are listed (01..=10); 11 and 12 sink.
+    assert!(out.contains("  10 "), "{out}");
+    assert!(!out.contains("\n  11 "), "{out}");
+    assert!(!out.contains("\n  12 "), "{out}");
+    assert!(out.lines().count() <= 200, "brief exceeded its line budget");
+    // No push counter file: the section is omitted entirely.
+    assert!(!out.contains("ci push"), "{out}");
+}
+
+#[test]
+fn brief_includes_the_ci_push_counter_when_present() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.write(
+        ".w1mer/ci_push_state.json",
+        r#"{"batches_since_push": 3, "last_push": "abc1234"}"#,
+    );
+    let out = f.ok(&["brief"]);
+    assert!(out.contains("current: none"), "{out}");
+    assert!(out.contains("batches_since_push: 3"), "{out}");
+    assert!(out.contains("last_push: abc1234"), "{out}");
+}
+
+#[test]
 fn commands_find_the_project_root_from_a_nested_subdirectory() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "嵌套目录"]);

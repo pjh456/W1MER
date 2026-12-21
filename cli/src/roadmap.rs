@@ -156,7 +156,8 @@ pub fn fmt_row(id: &str, cells: &[String]) -> String {
     format!("| {id} | {body} |")
 }
 
-fn id_key(id: &str) -> Vec<u64> {
+/// Numeric pre-order key of a task id (`05.1` -> `[5, 1]`).
+pub fn id_key(id: &str) -> Vec<u64> {
     id.split('.')
         .filter_map(|p| p.parse::<u64>().ok())
         .collect()

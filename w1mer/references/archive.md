@@ -41,6 +41,10 @@ w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
                                    # falls back to STATE_ARCHIVE.json for old tasks
 w1mer commits <task> [--json]                # commits in base..end (archive-aware)
 w1mer next [--json]                          # main table, or sub target+batch id
+w1mer brief                                # status card for sub-agent startup:
+                                           # batch state, open tasks per section,
+                                           # 10 oldest open tasks, CI push counter;
+                                           # hard cap 200 lines, self-contained
 w1mer status [--json]                        # current batch state + completeness
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--json]
                                     # task default: todo+issue
