@@ -159,6 +159,36 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         wstore::commit(cwd, "doctor: repair archive");
     }
 
+    let report = scan(cwd, schema, verbose)?;
+    if json {
+        let payload = serde_json::json!({
+            "errors": report.errors,
+            "warnings": report.warns,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        for w in &report.warns {
+            println!("WARN  {w}");
+        }
+        for e in &report.errors {
+            println!("ERROR {e}");
+        }
+        println!(
+            "doctor: {} error(s), {} warning(s)  (w1mer {})",
+            report.errors.len(),
+            report.warns.len(),
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+    Ok(if report.errors.is_empty() { 0 } else { 1 })
+}
+
+/// The read-only checks behind `run`: structural errors and drift warnings.
+/// `verbose` only changes the detail level of the warnings, never which
+/// checks run. The series-directory checks follow the layout: with the
+/// task tree present the series directories are retired into `tasks/`, so
+/// an absent one is the post-relocation state, not drift.
+fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
     let mut report = Report {
         errors: Vec::new(),
         warns: Vec::new(),
@@ -166,15 +196,23 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
     let root = cwd.join(PLANNING_DIR);
 
     // 1. Per-type directories: unindexed / duplicate / unresolved ids.
+    // Layout detection: with the task tree present the series directories
+    // are retired into `tasks/` — an absent one is the post-relocation
+    // state, not drift (the task-tree checks below take over). The old
+    // layout keeps the missing-directory warning.
+    let task_tree = root.join(tasks::TASKS_DIR).is_dir();
     for (name, tdef) in &schema.types {
         if name == "task" {
-            if !root.join(tasks::TASKS_DIR).is_dir() {
+            if !task_tree {
                 report.error("task: .w1mer/tasks/ missing (run 'w1mer roadmap migrate')");
             }
             continue;
         }
         let dir = root.join(&tdef.dir);
         if !dir.is_dir() {
+            if task_tree {
+                continue;
+            }
             report.warn(format!(
                 "{name}: directory {}/ missing (no entries yet)",
                 tdef.dir
@@ -673,27 +711,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         report.warn(format!("batch hooks ({})", parts.join(", ")));
     }
 
-    if json {
-        let payload = serde_json::json!({
-            "errors": report.errors,
-            "warnings": report.warns,
-        });
-        println!("{}", serde_json::to_string_pretty(&payload)?);
-    } else {
-        for w in &report.warns {
-            println!("WARN  {w}");
-        }
-        for e in &report.errors {
-            println!("ERROR {e}");
-        }
-        println!(
-            "doctor: {} error(s), {} warning(s)  (w1mer {})",
-            report.errors.len(),
-            report.warns.len(),
-            env!("CARGO_PKG_VERSION")
-        );
-    }
-    Ok(if report.errors.is_empty() { 0 } else { 1 })
+    Ok(report)
 }
 
 fn which(name: &str) -> Option<std::path::PathBuf> {
@@ -738,4 +756,57 @@ pub fn host_dir(host: &str) -> Option<std::path::PathBuf> {
         "codex" => home.join(".codex/agents"),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scaffold() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::cmd::init::run(tmp.path()).unwrap();
+        tmp
+    }
+
+    /// The task-tree layout: `tasks/` exists, so the retired series
+    /// directories are absent by design and must not warn.
+    #[test]
+    fn task_tree_layout_silences_retired_series_dirs() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        assert!(cwd.join(PLANNING_DIR).join(tasks::TASKS_DIR).is_dir());
+        // No series directory exists in a fresh scaffold; the task tree does.
+        let report = scan(cwd, &Schema::load(cwd).unwrap(), false).unwrap();
+        let missing: Vec<&String> = report
+            .warns
+            .iter()
+            .filter(|w| w.contains("missing (no entries yet)"))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    /// The old layout: no `tasks/` tree, so a missing series directory is
+    /// real drift and keeps its warning.
+    #[test]
+    fn old_layout_keeps_missing_series_dir_warnings() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        std::fs::remove_dir_all(cwd.join(PLANNING_DIR).join(tasks::TASKS_DIR)).unwrap();
+        let report = scan(cwd, &Schema::load(cwd).unwrap(), false).unwrap();
+        // The task tree itself is now an error, and the absent series dirs
+        // warn as before.
+        assert!(
+            report.errors.iter().any(|e| e.contains("tasks/ missing")),
+            "{:?}",
+            report.errors
+        );
+        assert!(
+            report
+                .warns
+                .iter()
+                .any(|w| w.contains("detail: directory detail/ missing")),
+            "{:?}",
+            report.warns
+        );
+    }
 }

@@ -454,4 +454,66 @@ mod tests {
         .unwrap();
         assert!(cwd.join(".w1mer/detail/01.md").exists());
     }
+
+    #[test]
+    fn schema_doc_templates_replace_the_builtin_budgets() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        // A project-declared plan template: a 30-line total budget and one
+        // section. The scaffold must be consumed, not the built-in 60.
+        let schema_path = cwd.join(PLANNING_DIR).join("schema.yaml");
+        let mut text = std::fs::read_to_string(&schema_path).unwrap();
+        text.push_str(
+            "\ndoc_templates:\n  plan:\n    total_lines: 30\n    sections:\n      - heading: 结论\n        max_lines: 3\n",
+        );
+        std::fs::write(&schema_path, text).unwrap();
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "12",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("任务十二"),
+                doc: None,
+                auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
+            },
+        )
+        .unwrap();
+        run_new(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &NewArgs {
+                kind: "plan",
+                parent: Some("12"),
+                title: None,
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap();
+        let tpl = sidecar::template_for(&Schema::load(cwd).unwrap(), "plan");
+        assert_eq!(tpl.total_lines, 30);
+        assert_eq!(tpl.sections.len(), 1);
+        let body =
+            std::fs::read_to_string(cwd.join(PLANNING_DIR).join("tasks/12/plan.md")).unwrap();
+        assert!(body.contains("总预算 30 行"), "{body}");
+        assert!(sidecar::validate(&body, &tpl).is_empty());
+        // Past the custom 30-line budget the overrun fires: the skeleton
+        // heading is 1 counted line, 30 filler lines make 31 > 30. The
+        // built-in 60 would not have caught this.
+        let mut over = body;
+        for i in 0..30 {
+            over.push_str(&format!("filler{i}\n"));
+        }
+        let v = sidecar::validate(&over, &tpl);
+        assert!(v.iter().any(|x| x.msg.contains("总行数超预算")), "{v:?}");
+    }
 }
