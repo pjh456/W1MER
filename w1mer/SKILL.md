@@ -147,7 +147,8 @@ The type registry lives in `.w1mer/schema.yaml` (directory, file-naming pattern,
 state machine). An optional `defaults:` block pre-sets subcommand flags
 (command line always wins). States live in YAML frontmatter of content files —
 content is the source of truth; `w1mer build` emits `.w1mer/doc_graph.json`
-(nodes: tasks and documents; edges: ROADMAP Doc cells, frontmatter `task`,
+(nodes: tasks and documents; edges: task `doc` fields, the task tree's
+hierarchy, frontmatter `task`,
 doc-to-doc mentions). Humans read a series via `list`/`brief`/`show`; scripts
 read the graph. `w1mer orphans` finds the docs with no edge to an open task;
 `w1mer staleness` audits the survivors against their `anchors`/`verified_at`.

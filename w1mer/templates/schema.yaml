@@ -8,7 +8,7 @@
 
 types:
   task:
-    dir: "ROADMAP.md"           # special: single table file, one row per task
+    dir: "ROADMAP.md"           # special: the task tree lives in tasks/; ROADMAP.md is an export view
     id: "{seq:02}"              # 01, 02, ...; children via --parent (05.1, 05.1.1)
     index: [id, title, status, effect]
     states: [todo, done, reviewed, issue]
@@ -59,7 +59,7 @@ types:
 # Precedence: command line > defaults > intrinsic default.
 # defaults:
 #   set:
-#     register_if_missing: true   # `set task` auto-registers a missing ROADMAP row
+#     register_if_missing: true   # `set task` auto-registers a missing task file
 #   new:
 #     section: perf
 

@@ -21,7 +21,7 @@ w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir D
                                  # copy embedded agents + put this binary on PATH
 w1mer new <type> [--parent <id>] [--title "..." (max 80 chars)] [--doc "..." (task)]
                                   [--slug <text>] [--domain <d> (perf)]
-                                  [--section <s> (task: marker in ROADMAP.md;
+                                  [--section <s> (task: section name under tasks/;
                                   template: perf/bug/feature/infra/backlog)]
                                   [--state <s>]   # default: type's first state
 w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
@@ -124,12 +124,13 @@ Tool-level errors travel the MCP error channel (`isError: true` with the
 CLI's message); the existing CLI stays the interface for the commands with no
 tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
 
-`task` rows live in `ROADMAP.md`; `set task 01 --state done --effect "+22%"`
-updates a row directly; `set task 01 --doc detail/x.md` fills the Doc cell;
-`set task 01 --section bug` moves a row across sections
-(re-prioritization). `w1mer new detail --parent <task>` fills an empty Doc
-cell automatically with the new card path, so the readiness check does not
-need a second `set task` call. Closing the last open child auto-closes its ancestors:
+`task` files live in `.w1mer/tasks/<id segments>/task.toml`; `set task 01
+--state done --effect "+22%"` updates one file directly; `set task 01 --doc
+detail/x.md` fills the doc field; `set task 01 --section bug` moves a task to
+another section (re-prioritization). `w1mer new detail --parent <task>` fills
+an empty doc field automatically with the new card path, so the readiness
+check does not need a second `set task` call. Closing the last open child
+auto-closes its ancestors:
 a parent becomes `reviewed` when every descendant is `reviewed`, otherwise
 `done`, and the Effect cell records `子任务全部关闭，自动收尾`. The reverse
 also holds: setting a child back to `todo`/`issue` reopens every closed
@@ -144,10 +145,11 @@ per-entry files.
 default line is the budget form: id, state, a 60-character title, and the
 defer marker only when the counter is non-zero; `--full` adds the star marker
 (the next pick), the defer column on every row and untruncated titles;
-`--id <id>` prints one full row (archived rows included).
-It filters task rows by state: default shows `todo` + `issue` (the active
-work); `--all` shows all four; `--todo/--done/--issue/--reviewed` show exactly
-the selected states (combinable). This keeps long ROADMAPs cheap to read.
+`--id <id>` prints one full task (archived tasks included).
+It filters tasks by state: default shows `todo` + `issue` (the active
+work); `--all` shows every state the schema declares;
+`--todo/--done/--issue/--reviewed` show exactly
+the selected states (combinable). This keeps long task trees cheap to read.
 
 ### Adopting legacy documents
 
@@ -173,7 +175,7 @@ Rules:
 - `--all` walks a directory recursively and adopts every unindexed `*.md`.
   A legacy id that is already canonical for the type and still free is kept
   (so numbering survives); everything else gets the next sequence id. Files
-  referenced by a ROADMAP `Doc` cell are skipped by default, because moving
+  referenced by a task `doc` field are skipped by default, because moving
   them would break the reference — `--include-referenced` forces it. Always
   dry-run first on a large tree.
 - `w1mer doctor` lists unindexed files, subdirectories with hand-written docs,
@@ -189,15 +191,14 @@ all three in one all-or-nothing pass — frontmatter completion follows the
 from the body's `crates/...rs` references (`:line` suffixes dropped, a
 backticked symbol on the same line carried along) with `verified_at` stamped
 the day of the assignment, files are renamed to pure ids, every reference in
-ROADMAP/ROADMAP_ARCHIVE/doc bodies is rewritten by exact path string, and the
-rebuilt graph must lose no reference or the whole migration rolls back.
+the task files (`tasks/`, `tasks_archive/`) and doc bodies is rewritten by exact
+path string, and the rebuilt graph must lose no reference or the whole
+migration rolls back.
 
-`w1mer roadmap trim` is the row-budget counterpart on the ROADMAP side: the
-Task cell keeps the conclusion sentence only (at most 80 characters) and the
-overflow moves under a `## 任务全文（trim 迁移）` section at the end of the
-document the row's Doc cell points at; a row whose Doc is missing or
-unresolvable keeps its full text. The Effect cell is cut to its first sentence
-within 240 characters. The write side enforces the same budgets: `new --title`
+`w1mer roadmap trim` is the field-budget counterpart on the task side: a
+task's title keeps the conclusion sentence only (at most 80 characters) and
+the overflow moves into the task's `body`; the effect is cut to its first
+sentence within 240 characters. The write side enforces the same budgets: `new --title`
 rejects over 80 characters and `set task --effect` rejects over 240.
 
 Batch state (`batch-start` / `batch-end` / `ensure` / `role-join` / `show` /
@@ -262,7 +263,7 @@ may be empty, the other four always carry a value:
 ```yaml
 ---
 id: R_05_1                       # series id (filename prefix)
-task: 05.1                       # owning ROADMAP task, empty if none
+task: 05.1                       # owning task, empty if none
 state: ok                        # type state machine
 title: Re-review task 05.1       # one-line conclusion-style title
 anchors: crates/x/src/y.rs:sym   # code anchors (file + symbol), comma-separated
@@ -272,22 +273,24 @@ verified_at: 2026-08-14          # last verified commit or date
 
 `w1mer set` updates only the frontmatter `state` field. `w1mer adopt`
 completes the missing fields of a legacy doc: the id is derived from the
-filename prefix, the task from the ROADMAP `Doc` column; a task that cannot
+filename prefix, the task from the task `doc` field; a task that cannot
 be inferred stays empty and `adopt` warns about it.
 
 ## The doc graph
 
 `w1mer build` scans the content files and writes `.w1mer/doc_graph.json`;
-the series INDEX files are retired. Nodes are tasks (ROADMAP rows) and
+the series INDEX files are retired. Nodes are tasks (the `task.toml` files
+of `tasks/`) and
 documents (every series entry); edges carry a `via` naming their source:
 
 | `via` | Edge | Source |
 |---|---|---|
-| `roadmap_doc` | doc → task | the task's `Doc` cell resolves to the document |
+| `roadmap_doc` | doc → task | the task's `doc` field resolves to the document |
+| `task_parent` | task → task | the task tree's directory hierarchy (path prefix) |
 | `frontmatter_task` | doc → task | the document's frontmatter `task` field |
 | `body_ref` | doc → doc | the document's body mentions another document's path |
 
-`ROADMAP_ARCHIVE.md` rows and cold archives (tarballs) are not edge sources.
+`tasks_archive/` trees and cold archives (tarballs) are not edge sources.
 Content is the source of truth — the graph is rebuilt from it on every
 `build`, never edited by hand. Closure comes from the frontmatter `state`
 field: a schema-declared `closed_states` set wins, else the built-in

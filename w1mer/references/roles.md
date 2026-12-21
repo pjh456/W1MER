@@ -96,7 +96,7 @@ the completeness gate.
 - Close the loop through the MCP tool `task` (action `set`, `state=reviewed`)
   when clean; on findings `state=issue` and register each follow-up with
   action `new`, `parent=<prev>`, `title="..."`. Never
-  hand-edit ROADMAP rows. Closing the last open child closes its parents
+  hand-edit task files. Closing the last open child closes its parents
   automatically (and reopening one reopens them), so parent status stays
   consistent without extra bookkeeping.
 - **Document tri-state**: `w1mer staleness --touched` scopes the review's
@@ -113,11 +113,11 @@ the completeness gate.
   warnings. Use the project's declared command, not a guessed one.
 - Commits atomically: one logical change = one commit, semantic message, no
   internal issue numbers.
-- Updates the ROADMAP row through the MCP tool `task` (action `set`,
+- Updates the task file through the MCP tool `task` (action `set`,
   `state=done`, `effect="..."`); full measured results go
-  to the results archive. Never hand-edit ROADMAP.md or STATE.json. Ancestor
-  rows close (or reopen) automatically when the subtree changes, so never edit
-  a parent row by hand.
+  to the results archive. Never hand-edit `.w1mer/tasks/` or STATE.json. Ancestor
+  tasks close (or reopen) automatically when the subtree changes, so never edit
+  a parent task by hand.
 
 ## Explorer
 

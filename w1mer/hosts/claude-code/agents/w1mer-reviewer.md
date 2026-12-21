@@ -64,8 +64,8 @@ code only** — never working-tree half-done work.
   close the loop with the MCP tool `task`: action `set` with
   `state=reviewed` when clean, or `state=issue` and register each follow-up
   with action `new`, `parent=<prev-task>`, `title="..."`. Never hand-edit
-  ROADMAP rows. Closing the last open child closes its parents automatically
-  (and reopening one reopens them) — do not edit parent rows by hand.
+  task files. Closing the last open child closes its parents automatically
+  (and reopening one reopens them) — do not edit parent tasks by hand.
 - Record a short **architecture-impact note** with
   `w1mer delta -m <module> "<what changed, which contracts moved>"` (shell
   CLI; module names from `.w1mer/codebase/INDEX.md`). The command owns the

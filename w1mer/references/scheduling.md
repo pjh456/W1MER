@@ -136,7 +136,7 @@ packs it). Docs outside the touched set cost nothing — skip them.
    `w1mer defer <id>` — every skip is a promotion step at the next
    `re-rank`, so a task cannot be deferred forever.
 5. `w1mer archive` occasionally (e.g. when `doctor` reports a large ledger or
-   a long closed tail) — keeps `ROADMAP.md`/`STATE.json` small. Ids are never
+   a long closed tail) — keeps `tasks/`/`STATE.json` small. Ids are never
    reused: the next-id scan reads the archive too.
 
 ## Artifact registry (project init protocol)

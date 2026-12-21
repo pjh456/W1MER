@@ -57,7 +57,7 @@ report.
 - Commit atomically: one logical change = one commit, semantic message.
 - Set the review doc state to `pending` (MCP tool `docs` action `set` with
   `type=review`, `id=<R_task>`, `state=pending`; awaiting re-review) and the
-  task's ROADMAP row to `done` (MCP tool `task` action `set` with
+  task's state to `done` (MCP tool `task` action `set` with
   `state=done`; parents close automatically when the subtree finishes);
   report compressed results. The next main-batch Reviewer re-reviews your
   fixes.
