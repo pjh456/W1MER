@@ -33,7 +33,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 ## Commands
 
 ```
-init | install | doctor | build | sync | archive | artifact-init
+init | install | doctor | build | sync | archive | artifact-init | mcp
 new | adopt | set | list | defer | re-rank
 batch-start | batch-end | ensure | role-join | status | next | brief
 show | commits | snapshot | cargo | gate | require
@@ -45,6 +45,7 @@ Everything the Python CLI did, plus:
 |---|---|
 | `next [--json]` | Prints the scheduling decision. `resume` if a batch is open; `sub` with a repair target plus a fresh ledger `batch` id and fixer when an issue leaf exists (reviewer/implementer/explorer null); otherwise the main reviewer / implementer / explorer table. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
 | `brief` | Hard-budget (<= 200 lines) status card for sub-agent startup: current batch state, open-task counts per section, the 10 oldest open tasks, and the CI push counter when `.w1mer/ci_push_state.json` exists. Self-contained, so it replaces reading ROADMAP + HANDOFF + STATE together. |
+| `mcp` | Stdio MCP server (JSON-RPC 2.0) exposing the archive as six tools (table below); every tool call runs the same CLI logic. `install` registers it in each host's config. |
 | `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
 | `artifact-init` + batch-start copy | Scaffolds `.w1mer/artifact_registry.yaml`: copy rules (`src` glob, file filter, `dest`, `on_empty`) that `batch-start` evaluates synchronously to stage the committed build's artifacts (test binaries, ...) for the readers. One generation per destination; `ensure` re-entry never re-copies (the ledger records the base commit). `doctor` validates the parse; unknown keys warn, never block. |
 | `snapshot <task> [--prune]` | Checks the task's end commit out into `.w1mer/snapshots/<task>` (a git worktree) — the reader's stable source tree. Idempotent while the commit matches; `--prune` removes closed tasks' worktrees. |
@@ -62,6 +63,21 @@ Everything the Python CLI did, plus:
 | `list/show/commits --json` | Machine-readable views for orchestrators, editor plugins and CI. `list` returns tasks + typed entries; `show --files` returns add/delete counts; `commits` returns hash/subject. |
 | `list --full / --id <id>` | Read-budget guard for long ROADMAPs: the default task line is `id state <60-char title>`; `--full` restores the old view (star marker, defer column, untruncated titles); `--id <id>` prints one full row (title, doc, state, defer, effect), archived rows included. `--json` and the state filters are unchanged. |
 | `build` INDEX open/closed split | Generated INDEX files keep open entries on top and sink closed ones (schema `closed_states`, else `done`/`reviewed`/`fixed`) into a `## 已闭合` section. `list --type <series>` mirrors the split: open entries by default, `--all` for everything; `--json` is unchanged. |
+
+### MCP server tools
+
+`w1mer mcp` serves these tools over stdio (JSON-RPC 2.0); tool errors travel
+the MCP error channel, and the CLI stays the interface for commands with no
+tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
+
+| Tool | Actions / params | Wraps |
+|------|------------------|-------|
+| `brief` | — | `brief` (the <= 200-line card) |
+| `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
+| `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
+| `docs` | `new` / `adopt` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, ...) | the typed series |
+| `snapshot` | `task`, `prune` | `snapshot` |
+| `commits` | `task` | `commits --json` |
 
 ### Optional schema keys
 

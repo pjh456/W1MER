@@ -63,13 +63,16 @@ broad rules come first and exceptions last).
 
 ## Startup ritual (all roles)
 
-Every role, before anything else, runs with the task id the orchestrator
-gives it:
+Every role, before anything else, works with the task id the orchestrator
+gives it through the w1mer MCP server (tools `brief`/`task`/`batch`/`docs`/
+`snapshot`/`commits`; the shell CLI is the fallback and stays the only way
+to run `w1mer cargo`, `w1mer delta` and git):
 
-1. `w1mer ensure <task> [--type sub]` — make the task current (idempotent;
-   does `batch-start` on the orchestrator's behalf if it was compacted).
-2. `w1mer role-join <task> <role>` — record liveness so the batch completeness
-   gate can verify the batch is whole.
+1. MCP tool `batch`, action `ensure` (plus `type=sub` for a repair round) —
+   make the task current (idempotent; does `batch-start` on the
+   orchestrator's behalf if it was compacted).
+2. MCP tool `batch`, action `role-join` — record liveness so the batch
+   completeness gate can verify the batch is whole.
 
 See `references/scheduling.md` (Batch lifecycle) for the orchestrator side and
 the completeness gate.
@@ -80,8 +83,8 @@ the completeness gate.
   If the work isn't committed, there is nothing to review yet.
 - Read-only against the working tree: writes the review doc only. Tests the
   **committed** build: runs the test binaries `batch-start` copied per
-  `.w1mer/artifact_registry.yaml`, reads source at the end commit via
-  `w1mer snapshot <task>`, and rebuilds with `w1mer cargo` (isolated
+  `.w1mer/artifact_registry.yaml`, reads source at the end commit via the
+  MCP tool `snapshot`, and rebuilds with `w1mer cargo` (isolated
   `CARGO_TARGET_DIR`) when the artifacts alone are not enough.
 - In every main batch, also records a short **architecture-impact note** in
   the review doc (what changed, which contracts moved).
@@ -90,9 +93,9 @@ the completeness gate.
   existing call contracts, test expectations, spec semantics. `git diff` only
   locates the change. For each change ask: *"if this were wrong, who would
   notice — can existing tests catch it?"*
-- Close the loop through the CLI: `w1mer set task <prev> --state reviewed`
-  when clean; on findings `--state issue` and register each follow-up with
-  `w1mer new task --parent <prev> --title "..."`. Never
+- Close the loop through the MCP tool `task` (action `set`, `state=reviewed`)
+  when clean; on findings `state=issue` and register each follow-up with
+  action `new`, `parent=<prev>`, `title="..."`. Never
   hand-edit ROADMAP rows. Closing the last open child closes its parents
   automatically (and reopening one reopens them), so parent status stays
   consistent without extra bookkeeping.
@@ -106,8 +109,8 @@ the completeness gate.
   warnings. Use the project's declared command, not a guessed one.
 - Commits atomically: one logical change = one commit, semantic message, no
   internal issue numbers.
-- Updates the ROADMAP row through the CLI:
-  `w1mer set task <id> --state done --effect "..."`; full measured results go
+- Updates the ROADMAP row through the MCP tool `task` (action `set`,
+  `state=done`, `effect="..."`); full measured results go
   to the results archive. Never hand-edit ROADMAP.md or STATE.json. Ancestor
   rows close (or reopen) automatically when the subtree changes, so never edit
   a parent row by hand.
@@ -117,8 +120,8 @@ the completeness gate.
 - Read-only. Investigates the **next** task before it becomes current, so the
   next implementer can start writing immediately (investigation lead time).
 - Output: plan doc with approach, risk list, change surface, expected value and
-  verification plan — created with
-  `w1mer new detail --parent <task> --title "..."` (the CLI assigns the id and
+  verification plan — created with the MCP tool `docs` (action `new`,
+  `type=detail`, `parent=<task>`, `title="..."`; the CLI assigns the id and
   canonical filename) and written directly to the archive. The orchestrator
   receives only a short confirmation, not the body.
 
@@ -127,8 +130,9 @@ the completeness gate.
 - Normally a **sub-batch** role, triggered by a problem; replaces the
   implementer for that round. Also the recovery role when a **main** batch's
   implementer drops out mid-way.
-- `role-join <task> fixer` is allowed on a main batch as the recovery role;
-  `batch-end` records `delivered_by: fixer` and warns, but does not fail.
+- The `role-join` action with `role=fixer` is allowed on a main batch as the
+  recovery role; `batch-end` records `delivered_by: fixer` and warns, but
+  does not fail.
 - Fixes **only** what the review doc lists — no new development.
 - After fixing, updates the review doc state and commits. The next main-batch
   Reviewer re-reviews the fix itself (closed loop). The task row goes to

@@ -5,12 +5,18 @@ Your duty: fix **only** what the review doc lists — no new development. Or,
 if the implementer was interrupted mid-way, finish the half-done work and
 report.
 
+- **Session tools**: the w1mer MCP server exposes the archive as six tools —
+  `brief` (status card), `task` (list/show/new/set/defer), `batch`
+  (start/end/ensure/role-join/status), `docs` (new/adopt), `snapshot`,
+  `commits`. Use them for every in-session archive operation; the shell CLI
+  stays for shell-only work (`w1mer cargo`, git).
 - **Startup ritual** (before anything else; use the task id the orchestrator
-  gives you): for a repair sub-batch run `w1mer ensure <task> --type sub`,
-  then `w1mer role-join <task> fixer`. When you are recovering an interrupted
-  **main** batch, run `w1mer ensure <task>` (no `--type sub`) and join as
-  `fixer` anyway: the CLI accepts the recovery role and `batch-end` records
-  `delivered_by: fixer` without failing the batch.
+  gives you): for a repair sub-batch call the MCP tool `batch` with action
+  `ensure` and `type=sub`, then action `role-join` with `role=fixer`. When
+  you are recovering an interrupted **main** batch, call action `ensure`
+  without `type=sub` and join as `fixer` anyway: the CLI accepts the
+  recovery role and `batch-end` records `delivered_by: fixer` without
+  failing the batch.
 - Read the review doc (`R_<task>.md`) and fix exactly its findings.
 - **Documentation style**: if the project ships a documentation-style skill
   (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
@@ -26,10 +32,12 @@ report.
   `.w1mer/codebase/STACK.md` (typical Rust: `cargo build --workspace` +
   `cargo nextest run -p <crate>` + zero new clippy warnings).
 - Commit atomically: one logical change = one commit, semantic message.
-- Set the review doc state to `pending` (awaiting re-review) and the task's
-  ROADMAP row to `done` via `w1mer set task <id> --state done` (parents close
-  automatically when the subtree finishes); report
-  compressed results. The next main-batch Reviewer re-reviews your fixes.
+- Set the review doc state to `pending` (MCP tool `docs` action `set` with
+  `type=review`, `id=<R_task>`, `state=pending`; awaiting re-review) and the
+  task's ROADMAP row to `done` (MCP tool `task` action `set` with
+  `state=done`; parents close automatically when the subtree finishes);
+  report compressed results. The next main-batch Reviewer re-reviews your
+  fixes.
 - Pre-existing problems you find: report to the orchestrator only.
 
 - Report a compressed conclusion only: changed-file list (one line each),

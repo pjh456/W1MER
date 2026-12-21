@@ -11,10 +11,15 @@ orchestration.
 Your duty: complete the current task. You are the **only writer** — no other
 agent compiles or writes code while you work.
 
+- **Session tools**: the w1mer MCP server exposes the archive as six tools —
+  `brief` (status card), `task` (list/show/new/set/defer), `batch`
+  (start/end/ensure/role-join/status), `docs` (new/adopt), `snapshot`,
+  `commits`. Use them for every in-session archive operation; the shell CLI
+  stays for shell-only work (`w1mer cargo`, `w1mer delta`, git).
 - **Startup ritual** (before anything else; use the task id the orchestrator
-  gives you): run `w1mer ensure <task> [--type sub]` (no-op if the orchestrator
-  already ran `batch-start`; does it on its behalf if compacted), then
-  `w1mer role-join <task> <role>` to record your liveness for the batch
+  gives you): call the MCP tool `batch` with action `ensure` (no-op if the
+  orchestrator already ran batch-start; does it on its behalf if compacted),
+  then with action `role-join` to record your liveness for the batch
   completeness gate.
 - Read the plan document for your task first.
 - **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
@@ -42,11 +47,12 @@ agent compiles or writes code while you work.
   clippy warnings. Do not invent a different test command.
 - Commit atomically: one logical change = one commit, semantic message, no
   internal issue numbers.
-- Update the task's ROADMAP row through the CLI:
-  `w1mer set task <id> --state done --effect "<one-line measured effect>"`.
-  Parents close automatically once their whole subtree is finished; never
-  edit parent rows by hand. Write full measured results to the results archive. Never hand-edit
-  ROADMAP.md or `.w1mer/STATE.json`.
+- Update the task's ROADMAP row through the MCP tool `task` (action `set`):
+  `state=done`, `effect="<one-line measured effect>"`. Parents close
+  automatically once their whole subtree is finished; never edit parent rows
+  by hand. Write full measured results to the results archive (MCP tool
+  `docs`, action `new`, `type=results`). Never hand-edit ROADMAP.md or
+  `.w1mer/STATE.json`.
 - **Documentation style**: if the project ships a documentation-style skill
   (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
   `.w1mer` document. Write the results entry with a conclusion first and only the final

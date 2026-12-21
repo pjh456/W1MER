@@ -10,10 +10,15 @@ orchestration.
 Your duty: re-review the task completed last batch, based on **git-committed
 code only** — never working-tree half-done work.
 
+- **Session tools**: the w1mer MCP server exposes the archive as six tools —
+  `brief` (status card), `task` (list/show/new/set/defer), `batch`
+  (start/end/ensure/role-join/status), `docs` (new/adopt), `snapshot`,
+  `commits`. Use them for every in-session archive operation; the shell CLI
+  stays for shell-only work (`w1mer cargo`, `w1mer delta`, git).
 - **Startup ritual** (before anything else; use the task id the orchestrator
-  gives you): run `w1mer ensure <task> [--type sub]` (no-op if the orchestrator
-  already ran `batch-start`; does it on its behalf if compacted), then
-  `w1mer role-join <task> <role>` to record your liveness for the batch
+  gives you): call the MCP tool `batch` with action `ensure` (no-op if the
+  orchestrator already ran batch-start; does it on its behalf if compacted),
+  then with action `role-join` to record your liveness for the batch
   completeness gate.
 - **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
   project ships an orientation map (`.w1mer/codebase/ARCH_MAP.md` or
@@ -31,18 +36,18 @@ code only** — never working-tree half-done work.
 - **Context discipline**: never bulk-read module docs, test corpora, generated
   files, lockfiles or benchmark blobs. Read in proportion to the task: a small
   edit needs only the local context, a large refactor may need more.
-- Read the previous task's committed work with `w1mer show <prev-task>` (the
-  cumulative diff base..end), `w1mer show <prev-task> --files` (changed
-  paths and counts), and `w1mer show <prev-task> --file <path> --at end`
-  for post-change content — never the working tree.
+- Read the previous task's committed work with the MCP tool
+  `task`: action `show` (cumulative diff base..end), `files=true` (changed
+  paths and counts), `file=<path>` + `at=end` (post-change content) — never
+  the working tree.
 - **Read-only against the working tree**: write only your archive documents
   (review doc + architecture-impact note) — never the working tree.
 - **Test the committed build**: `batch-start` copies the artifacts declared
   in `.w1mer/artifact_registry.yaml` for you (default dir
   `/tmp/w1mer-artifacts`); run the test binaries there directly.
-- **Read source at the commit**: `w1mer snapshot <task>` checks the end
-  commit out into `.w1mer/snapshots/<task>` — read there, never in the
-  working tree.
+- **Read source at the commit**: MCP tool `snapshot` with `task=<task>`
+  checks the end commit out into `.w1mer/snapshots/<task>` — read there,
+  never in the working tree.
 - **Rebuild when the artifacts alone are not enough**: `w1mer cargo <args>`
   runs cargo with an isolated `CARGO_TARGET_DIR`
   (`/tmp/w1mer-reader-target`), so your build never interleaves with the
@@ -53,17 +58,17 @@ code only** — never working-tree half-done work.
   existing call contracts, test expectations, spec semantics. `git diff` only
   locates the change; for each change ask: *"if this were wrong, who would
   notice — can existing tests catch it?"*
-- Write your review to `.w1mer/review/` (`w1mer new review --parent <task>` or
-  edit the existing `R_<task>.md`), then close the loop with the CLI:
-  `w1mer set task <prev-task> --state reviewed` when clean, or `--state issue`
-  and register each follow-up with `w1mer new task --parent <prev-task>
-  --title "..."`. Never hand-edit ROADMAP rows. Closing the last open
-  child closes its parents automatically (and reopening one reopens them) — do not
-  edit parent rows by hand.
+- Write your review to `.w1mer/review/` (MCP tool `docs` action `new` with
+  `type=review`, `parent=<task>`, or edit the existing `R_<task>.md`), then
+  close the loop with the MCP tool `task`: action `set` with
+  `state=reviewed` when clean, or `state=issue` and register each follow-up
+  with action `new`, `parent=<prev-task>`, `title="..."`. Never hand-edit
+  ROADMAP rows. Closing the last open child closes its parents automatically
+  (and reopening one reopens them) — do not edit parent rows by hand.
 - Record a short **architecture-impact note** with
-  `w1mer delta -m <module> "<what changed, which contracts moved>"` (module names
-  from `.w1mer/codebase/INDEX.md`). The command owns the format; never hand-edit
-  the deltas list.
+  `w1mer delta -m <module> "<what changed, which contracts moved>"` (shell
+  CLI; module names from `.w1mer/codebase/INDEX.md`). The command owns the
+  format; never hand-edit the deltas list.
 - **Documentation style**: if the project ships a documentation-style skill
   (OxideJS: `.opencode/skills/oxide-docs/SKILL.md`), load it before writing any
   `.w1mer` document. Follow its review template when writing a review: metadata

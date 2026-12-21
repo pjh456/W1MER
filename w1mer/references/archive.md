@@ -12,6 +12,7 @@ indexes.
 
 ```sh
 w1mer init                       # scaffold the planning directory from templates
+w1mer mcp                        # stdio MCP server (JSON-RPC 2.0): the archive as six tools
 w1mer artifact-init              # scaffold .w1mer/artifact_registry.yaml (batch-start copy rules)
 w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir DIR]
                                   [--dir DIR] [--dry-run] [--list]
@@ -68,6 +69,26 @@ Projects can extend `schema.yaml` with `gates:`, `show_exclude:`,
 `frozen_sections:`, `min_cli:` and per-type `recursive:`; `new` also honors
 `.w1mer/templates/<type>.md` overrides so the generated skeleton matches the
 project's own doc style.
+
+## MCP server
+
+`w1mer mcp` speaks MCP over stdio (JSON-RPC 2.0) and exposes the archive as
+six tools; every tool call runs the same CLI logic, so the outputs match the
+commands above. `w1mer install` registers the server in each host's config
+(opencode `opencode.json`, claude-code `.mcp.json`, codex `config.toml`).
+
+| Tool | Actions / params | Wraps |
+|------|------------------|-------|
+| `brief` | — | `brief` (the <= 200-line card) |
+| `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
+| `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
+| `docs` | `new` / `adopt` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, ...) | the typed series |
+| `snapshot` | `task`, `prune` | `snapshot` |
+| `commits` | `task` | `commits --json` |
+
+Tool-level errors travel the MCP error channel (`isError: true` with the
+CLI's message); the existing CLI stays the interface for the commands with no
+tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
 
 `task` rows live in `ROADMAP.md`; `set task 01 --state done --effect "+22%"`
 updates a row directly; `set task 01 --doc detail/x.md` fills the Doc cell;

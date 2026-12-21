@@ -46,6 +46,11 @@ Batch boundaries live in `.w1mer/STATE.json` (commits, role liveness, timing),
 maintained by the CLI — not by the orchestrator's memory. This is what keeps
 the protocol intact when the orchestrator is compacted mid-run.
 
+Sub-agents work through the w1mer MCP server (tools `brief`, `task`, `batch`,
+`docs`, `snapshot`, `commits`); the orchestrator keeps the shell CLI for the
+scheduling commands that have no MCP tool (`next`, `doctor`, `re-rank`,
+`archive`).
+
 **Orchestrator** (main agent):
 
 - Before launching a batch: `w1mer batch-start <task> [--type sub]` — records
@@ -69,10 +74,12 @@ the protocol intact when the orchestrator is compacted mid-run.
 
 **Sub-agents** (reviewer / implementer / explorer / fixer):
 
-- On startup: `w1mer ensure <task> [--type sub]`, then `w1mer role-join <task>
-  <role>`. `ensure` is idempotent — a no-op if the orchestrator already ran
-  `batch-start`; if the orchestrator was compacted and never ran it, the
-  sub-agent does it on its behalf.
+- On startup: call the MCP tool `batch` with action `ensure` (plus
+  `type=sub` for a repair round), then action `role-join`. `ensure` is
+  idempotent — a no-op if the orchestrator already ran `batch-start`; if the
+  orchestrator was compacted and never ran it, the sub-agent does it on its
+  behalf. Without an MCP server the shell equivalents are `w1mer ensure
+  <task> [--type sub]` and `w1mer role-join <task> <role>`.
 
 **Completeness gate**: `batch-start` refuses to leave a task whose expected
 roles did not all `role-join` (main: reviewer, implementer, explorer; sub:
@@ -94,14 +101,14 @@ batch, and `batch-end` **records what happened without blocking**:
 fixer-delivered main batch. Only the *next* `batch-start` gate blocks; closing
 a batch never does.
 
-**Reading committed work**: `w1mer show <task>` prints the cumulative diff
-`base..end` (planning dir excluded); `w1mer show <task> --file <path> --at
-base|end` reads a file at an endpoint. The Reviewer reads `end`; the Explorer
-reads `base`. Both read git objects, never the working tree — so the
-implementer's in-flight edits are invisible to them.
-`w1mer snapshot <task>` checks the end commit out into
+**Reading committed work**: the MCP tool `task` with action `show` prints the
+cumulative diff `base..end` (planning dir excluded); `file=<path>` with
+`at=base|end` reads a file at an endpoint. The Reviewer reads `end`; the
+Explorer reads `base`. Both read git objects, never the working tree — so
+the implementer's in-flight edits are invisible to them.
+The MCP tool `snapshot` checks the end commit out into
 `.w1mer/snapshots/<task>` — the reviewer's stable source tree for
-whole-file reading; `--prune` clears closed tasks' worktrees.
+whole-file reading; `prune=true` clears closed tasks' worktrees.
 
 **Batch boundary ritual** (after `batch-end`, before the next
 `batch-start`):
