@@ -7,26 +7,31 @@ use super::series::{collect_files, entry_is_closed, preorder_sort};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::util::{write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 pub fn run_build(cwd: &Path, schema: &Schema) -> Result<()> {
     // `build` reads every content file and rewrites INDEX.md; a concurrent
     // `new`/`set`/`adopt` must not interleave with that scan.
     let _guard = crate::state::lock(cwd)?;
-    build_inner(cwd, schema)
+    let n = build_inner(cwd, schema)?;
+    wstore::commit(cwd, &format!("build: regen {n} indexes"));
+    Ok(())
 }
 
 /// Build without taking the lock; callers that already hold it use this.
-pub(crate) fn build_inner(cwd: &Path, schema: &Schema) -> Result<()> {
+/// Returns the number of INDEX files rewritten.
+pub(crate) fn build_inner(cwd: &Path, schema: &Schema) -> Result<usize> {
     build_inner_with(cwd, schema, false)
 }
 
 /// Like [`build_inner`], but suppress the per-index progress lines.
-pub(crate) fn build_inner_quiet(cwd: &Path, schema: &Schema) -> Result<()> {
+pub(crate) fn build_inner_quiet(cwd: &Path, schema: &Schema) -> Result<usize> {
     build_inner_with(cwd, schema, true)
 }
 
-fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<()> {
+fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<usize> {
     let root = cwd.join(PLANNING_DIR);
+    let mut rebuilt = 0usize;
     for (name, tdef) in schema.ordered_types() {
         if name == "task" {
             continue;
@@ -93,12 +98,13 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<()> {
         }
         let text = replace_marked_block(&text, &rows);
         write_atomic(&idx, &text)?;
+        rebuilt += 1;
         if !quiet {
             let rel = idx.strip_prefix(cwd).unwrap_or(&idx);
             println!("built {}  ({} rows)", rel.display(), rows.len());
         }
     }
-    Ok(())
+    Ok(rebuilt)
 }
 
 fn replace_marked_block(text: &str, rows: &[String]) -> String {

@@ -12,6 +12,7 @@ use crate::cmd::series::{doc_cell_status, review_doc_for, walk};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::util::{write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 struct Report {
     errors: Vec<String>,
@@ -154,6 +155,9 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
             crate::cmd::build::build_inner(cwd, schema)?;
         }
         drop(guard);
+        // Only a repair leaves the archive dirty; a no-op `--fix` changes
+        // nothing and the commit helper skips the empty tree.
+        wstore::commit(cwd, "doctor: repair archive");
     }
 
     let mut report = Report {

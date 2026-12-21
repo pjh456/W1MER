@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::schema::Schema;
 use crate::util::{write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 pub fn roadmap_path(cwd: &Path) -> std::path::PathBuf {
     cwd.join(PLANNING_DIR).join("ROADMAP.md")
@@ -175,6 +176,9 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
     let _guard = crate::state::lock(cwd)?;
     let mut text = std::fs::read_to_string(&road)?;
 
+    // The pre-change state names the move in the nested repo's commit message.
+    let old_state = task_status(cwd, args.id);
+
     let exists = crate::roadmap::task_ids(&text).contains(&args.id.to_string());
     if !exists {
         if !args.register_if_missing {
@@ -258,6 +262,14 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
     if cells.len() == 5 {
         println!("task {}: state={} effect={}", args.id, cells[2], cells[4]);
     }
+    let change = match (args.state, args.section) {
+        (Some(new_state), _) => format!("{}→{}", old_state.as_deref().unwrap_or("none"), new_state),
+        (None, Some(sec)) => format!("section→{sec}"),
+        (None, None) if args.effect.is_some() => "effect".to_string(),
+        (None, None) if args.doc.is_some() => "doc".to_string(),
+        (None, None) => "register".to_string(),
+    };
+    wstore::commit(cwd, &format!("set: {} {}", args.id, change));
     Ok(())
 }
 
@@ -271,6 +283,7 @@ pub fn run_defer(cwd: &Path, id: &str) -> Result<()> {
     let (text, n) = crate::roadmap::defer_row(&text, id)?;
     write_atomic(&road, &text)?;
     println!("task {id}: defer -> {n}");
+    wstore::commit(cwd, &format!("defer: {id} →{n}"));
     Ok(())
 }
 
@@ -287,6 +300,7 @@ pub fn run_re_rank(cwd: &Path, schema: &Schema) -> Result<()> {
         task_closed_states(schema),
     );
     write_atomic(&road, &text)?;
+    let moved = moves.len();
     if moves.is_empty() {
         println!("no changes");
     } else {
@@ -294,6 +308,7 @@ pub fn run_re_rank(cwd: &Path, schema: &Schema) -> Result<()> {
             println!("{section}: {}", order.join(", "));
         }
     }
+    wstore::commit(cwd, &format!("re-rank: {moved} section(s) reordered"));
     Ok(())
 }
 

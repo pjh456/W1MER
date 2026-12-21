@@ -8,6 +8,7 @@ use super::series::{collect_files, next_id, valid_state, walk};
 use crate::frontmatter;
 use crate::schema::{Schema, TypeDef};
 use crate::util::{slugify, PLANNING_DIR};
+use crate::wstore;
 
 pub struct AdoptArgs<'a> {
     pub kind: &'a str,
@@ -275,6 +276,9 @@ fn adopt_all(cwd: &Path, schema: &Schema, tdef: &TypeDef, args: &AdoptArgs<'_>) 
     if !args.dry_run && !args.no_build && adopted > 0 {
         build_inner(cwd, schema)?;
     }
+    if !args.dry_run && adopted > 0 {
+        wstore::commit(cwd, &format!("adopt: {} {adopted} doc(s)", args.kind));
+    }
     for e in &failures {
         eprintln!("error: {e}");
     }
@@ -379,5 +383,6 @@ pub fn run_adopt(cwd: &Path, schema: &Schema, args: &AdoptArgs<'_>) -> Result<()
     if !args.no_build {
         build_inner(cwd, schema)?;
     }
+    wstore::commit(cwd, &format!("adopt: {} {nid}", args.kind));
     Ok(())
 }

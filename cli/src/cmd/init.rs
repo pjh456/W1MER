@@ -1,10 +1,11 @@
 //! `w1mer init`: scaffold `.w1mer/` from the assets embedded in the binary.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use std::path::Path;
 
 use crate::assets;
 use crate::util::PLANNING_DIR;
+use crate::wstore;
 
 fn project_name(cwd: &Path) -> String {
     cwd.file_name()
@@ -16,12 +17,10 @@ fn project_name(cwd: &Path) -> String {
 
 pub fn run(cwd: &Path) -> Result<()> {
     let dst = cwd.join(PLANNING_DIR);
-    if dst.exists() {
-        let mut it = std::fs::read_dir(&dst)?;
-        if it.next().is_some() {
-            bail!("{PLANNING_DIR}/ already exists and is not empty");
-        }
-    }
+    // An existing non-empty archive takes the adoption path: the missing
+    // templates are filled in, existing files are never overwritten, and the
+    // current state becomes the repo's initial commit (the migration).
+    let adopt = dst.is_dir() && std::fs::read_dir(&dst)?.next().is_some();
     std::fs::create_dir_all(&dst)?;
     let project = project_name(cwd);
 
@@ -30,6 +29,9 @@ pub fn run(cwd: &Path) -> Result<()> {
         // the template's planning dir name, not a physical directory.
         let rel = asset.path.strip_prefix("w1mer/").unwrap_or(asset.path);
         let path = dst.join(rel);
+        if adopt && path.exists() {
+            continue;
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -43,10 +45,25 @@ pub fn run(cwd: &Path) -> Result<()> {
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
     let schema = dst.join("schema.yaml");
-    std::fs::write(&schema, assets::SCHEMA)
-        .with_context(|| format!("cannot write {}", schema.display()))?;
+    if !(adopt && schema.exists()) {
+        std::fs::write(&schema, assets::SCHEMA)
+            .with_context(|| format!("cannot write {}", schema.display()))?;
+    }
 
-    println!("scaffolded {PLANNING_DIR}/ from embedded templates (incl. schema.yaml)");
+    // The archive becomes its own git repo — a recovery device, not a
+    // distribution channel: no push, no hooks, no branches, no review.
+    let message = if adopt {
+        "init: adopt existing planning state"
+    } else {
+        "init: scaffold planning state"
+    };
+    wstore::ensure_repo(cwd, message);
+
+    if adopt {
+        println!("adopted {PLANNING_DIR}/ into the archive repo");
+    } else {
+        println!("scaffolded {PLANNING_DIR}/ from embedded templates (incl. schema.yaml)");
+    }
     Ok(())
 }
 
@@ -55,7 +72,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scaffolds_and_refuses_non_empty() {
+    fn scaffolds_adopts_existing_and_stays_idempotent() {
         let tmp = tempfile::tempdir().unwrap();
         run(tmp.path()).unwrap();
         assert!(tmp.path().join(".w1mer/ROADMAP.md").exists());
@@ -65,7 +82,28 @@ mod tests {
         let roadmap = std::fs::read_to_string(tmp.path().join(".w1mer/ROADMAP.md")).unwrap();
         assert!(roadmap.contains(&format!("# {name} — Roadmap")));
         assert!(!roadmap.contains("{project}"));
-        assert!(run(tmp.path()).is_err());
+        // The archive is a repo from the first init on.
+        assert!(tmp.path().join(".w1mer/.git").exists());
+
+        // Repeated init on a clean archive: idempotent, no overwrite.
+        run(tmp.path()).unwrap();
+        let roadmap2 = std::fs::read_to_string(tmp.path().join(".w1mer/ROADMAP.md")).unwrap();
+        assert_eq!(roadmap, roadmap2);
+
+        // An existing non-empty archive is adopted, not refused.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".w1mer")).unwrap();
+        std::fs::write(tmp.path().join(".w1mer/ROADMAP.md"), "# legacy archive\n").unwrap();
+        run(tmp.path()).unwrap();
+        let legacy = std::fs::read_to_string(tmp.path().join(".w1mer/ROADMAP.md")).unwrap();
+        assert_eq!(
+            legacy, "# legacy archive\n",
+            "adoption overwrote the archive"
+        );
+        // Missing templates were filled in around it.
+        assert!(tmp.path().join(".w1mer/schema.yaml").exists());
+        assert!(tmp.path().join(".w1mer/.git").exists());
+
         // An empty existing dir is fine.
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".w1mer")).unwrap();

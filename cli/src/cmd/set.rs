@@ -6,6 +6,7 @@ use std::path::Path;
 use super::series::{find_file, valid_state};
 use crate::frontmatter;
 use crate::schema::Schema;
+use crate::wstore;
 
 pub fn run_set(
     cwd: &Path,
@@ -20,9 +21,11 @@ pub fn run_set(
     let _guard = crate::state::lock(cwd)?;
     let path = find_file(cwd, tdef, id)?;
     let (mut meta, body) = frontmatter::read(&path)?;
+    let old = frontmatter::get(&meta, "state").unwrap_or("-").to_string();
     frontmatter::set(&mut meta, "state", state);
     frontmatter::write(&path, &meta, &body)?;
     let rel = path.strip_prefix(cwd).unwrap_or(&path);
     println!("{}: state -> {state}", rel.display());
+    wstore::commit(cwd, &format!("set: {kind} {id} {old}→{state}"));
     Ok(())
 }

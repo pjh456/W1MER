@@ -12,6 +12,7 @@ use crate::git::Git;
 use crate::schema::Schema;
 use crate::state::{self, BatchType, RoleInfo, State};
 use crate::util::now_iso;
+use crate::wstore;
 
 pub struct StartArgs<'a> {
     pub task: &'a str,
@@ -126,6 +127,10 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
         git.short(&head),
         args.kind.as_str()
     );
+    wstore::commit(
+        cwd,
+        &format!("batch-start: {} base={}", args.task, git.short(&head)),
+    );
     let epics = crate::cmd::roadmap_cmds::open_epics(cwd, schema)?;
     if epics.iter().any(|e| e == args.task) {
         eprintln!(
@@ -183,6 +188,10 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     crate::cmd::build::build_inner_quiet(cwd, schema)?;
     state::save_locked(cwd, &mut st)?;
     println!("batch-end {}  end={}", args.task, git.short(&head));
+    wstore::commit(
+        cwd,
+        &format!("batch-end: {} end={}", args.task, git.short(&head)),
+    );
     if let Some(w) = warning {
         eprintln!("warning: {w}");
     }
@@ -216,6 +225,9 @@ pub fn run_ensure(cwd: &Path, args: &StartArgs<'_>) -> Result<()> {
     // edits, so requiring a clean tree here would deadlock every main batch.
     let git = Git::new(cwd);
     let head = git.head()?;
+    // Re-entrant `ensure` only refreshes the ledger timestamp; committing on
+    // every sub-agent startup would drown the archive history in no-ops.
+    let sig_before = state_signature(cwd);
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
     if let Some(entry) = st.tasks.get(args.task) {
@@ -247,7 +259,21 @@ pub fn run_ensure(cwd: &Path, args: &StartArgs<'_>) -> Result<()> {
         git.short(&head),
         args.kind.as_str()
     );
+    if state_signature(cwd) != sig_before {
+        wstore::commit(cwd, &format!("ensure: {}", args.task));
+    }
     Ok(())
+}
+
+/// STATE.json without its `updated` timestamp: the churn-free identity of a
+/// ledger, used to tell a real `ensure` change from a timestamp refresh.
+fn state_signature(cwd: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(state::state_path(cwd)).ok()?;
+    let mut value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("updated");
+    }
+    serde_json::to_string(&value).ok()
 }
 
 pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
@@ -280,6 +306,7 @@ pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
     info.at = Some(now_iso());
     state::save_locked(cwd, &mut st)?;
     println!("role {role} joined for {task}");
+    wstore::commit(cwd, &format!("role-join: {task} {role}"));
     Ok(())
 }
 

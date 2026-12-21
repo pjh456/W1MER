@@ -14,3 +14,4 @@ pub mod roadmap;
 pub mod schema;
 pub mod state;
 pub mod util;
+pub mod wstore;

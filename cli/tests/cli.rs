@@ -70,6 +70,30 @@ impl Fixture {
         assert!(st.success(), "git {args:?} failed");
     }
 
+    /// Commit subjects of the nested `.w1mer` repo, newest first.
+    fn w1mer_log(&self) -> String {
+        let out = std::process::Command::new("git")
+            .args(["log", "--format=%s"])
+            .current_dir(self.path().join(".w1mer"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            ".w1mer is not a git repo: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    fn w1mer_commit_count(&self) -> i64 {
+        let out = std::process::Command::new("git")
+            .args(["rev-list", "--count", "HEAD"])
+            .current_dir(self.path().join(".w1mer"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+    }
+
     fn write(&self, rel: &str, content: &str) {
         let p = self.path().join(rel);
         if let Some(parent) = p.parent() {
@@ -134,6 +158,88 @@ fn init_and_create_entries() {
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
     assert_eq!(json["tasks"][0]["id"], "01");
     assert_eq!(json["types"]["detail"][0]["id"], "01");
+}
+
+#[test]
+fn w1mer_is_a_nested_repo_that_commits_every_mutation() {
+    let f = Fixture::new();
+    // init created the archive repo with an initial commit.
+    assert!(f.exists(".w1mer/.git"));
+    let log = f.w1mer_log();
+    assert!(log.contains("init: scaffold planning state"), "{log}");
+
+    // Every mutation commits itself with a machine-generated message.
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    assert!(f.w1mer_log().contains("new: task 01"), "{}", f.w1mer_log());
+    f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
+    assert!(
+        f.w1mer_log().contains("new: detail 01 (parent 01)"),
+        "{}",
+        f.w1mer_log()
+    );
+    f.ok(&["set", "task", "01", "--state", "done"]);
+    assert!(
+        f.w1mer_log().contains("set: 01 todo→done"),
+        "{}",
+        f.w1mer_log()
+    );
+    f.ok(&["defer", "01"]);
+    assert!(f.w1mer_log().contains("defer: 01 →1"), "{}", f.w1mer_log());
+    f.ok(&["build"]);
+    assert!(
+        f.w1mer_log()
+            .lines()
+            .any(|l| l.starts_with("build: regen ")),
+        "{}",
+        f.w1mer_log()
+    );
+    f.ok(&["new", "task", "--section", "perf", "--title", "批次"]);
+    f.ok(&["batch-start", "02"]);
+    assert!(
+        f.w1mer_log().contains("batch-start: 02 base="),
+        "{}",
+        f.w1mer_log()
+    );
+
+    // Re-entrant ensure only refreshes the timestamp: no commit churn.
+    let before = f.w1mer_commit_count();
+    f.ok(&["ensure", "02"]);
+    assert_eq!(f.w1mer_commit_count(), before, "ensure churned a commit");
+
+    // archive moves the closed row and commits the move.
+    f.ok(&["archive", "--keep-recent", "0"]);
+    assert!(
+        f.w1mer_log()
+            .lines()
+            .any(|l| l.starts_with("archive: ") && l.contains("closed rows")),
+        "{}",
+        f.w1mer_log()
+    );
+
+    // Repeated init is idempotent: the clean archive gains no commit.
+    let count = f.w1mer_commit_count();
+    f.ok(&["init"]);
+    assert_eq!(f.w1mer_commit_count(), count, "init was not idempotent");
+    assert!(f.w1mer_log().contains("init: scaffold planning state"));
+}
+
+#[test]
+fn init_adopts_a_pre_existing_archive_into_the_repo() {
+    let f = Fixture::new();
+    // Simulate a legacy project: an unversioned .w1mer from before the repo.
+    std::fs::remove_dir_all(f.path().join(".w1mer")).unwrap();
+    f.write(".w1mer/ROADMAP.md", "# legacy\n\n| # | Task | Doc | Status | Defer | Effect |\n|---|---|---|---|---|---|\n| 01 | 旧任务 | — | todo | 0 | |\n");
+    let out = f.ok(&["init"]);
+    assert!(out.contains("adopted"), "{out}");
+    // The legacy content survived; the repo exists and captured it.
+    assert!(f.read(".w1mer/ROADMAP.md").starts_with("# legacy"));
+    assert!(f.exists(".w1mer/.git"));
+    assert!(
+        f.exists(".w1mer/schema.yaml"),
+        "missing templates were not filled in"
+    );
+    let log = f.w1mer_log();
+    assert!(log.contains("init: adopt existing planning state"), "{log}");
 }
 
 #[test]

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::assets;
 use crate::util::{write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 pub const REGISTRY_NAME: &str = "artifact_registry.yaml";
 pub const DEFAULT_DEST: &str = "/tmp/w1mer-artifacts";
@@ -172,6 +173,7 @@ pub fn run_init(cwd: &Path) -> Result<()> {
         "wrote {PLANNING_DIR}/{REGISTRY_NAME} — fill the rules in, \
          then batch-start copies them"
     );
+    wstore::commit(cwd, "artifact-init: scaffold registry");
     Ok(())
 }
 

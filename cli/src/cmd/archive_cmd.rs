@@ -13,6 +13,7 @@ use std::path::Path;
 use crate::schema::Schema;
 use crate::state;
 use crate::util::{now_iso, write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 pub struct ArchiveArgs {
     pub keep_recent: usize,
@@ -145,6 +146,12 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
         write_atomic(&path, &(serde_json::to_string_pretty(&archived)? + "\n"))?;
         state::save_locked(cwd, &mut st)?;
     }
+
+    let mut change = format!("{archived_rows} closed rows");
+    if !to_archive.is_empty() {
+        change.push_str(&format!(", {} ledger entries", to_archive.len()));
+    }
+    wstore::commit(cwd, &format!("archive: {change}"));
 
     println!(
         "archived {archived_rows} roadmap row(s); moved {} ledger entr{}",

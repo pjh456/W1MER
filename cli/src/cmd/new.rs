@@ -7,6 +7,7 @@ use super::series::{body_for, collect_files, next_id, valid_state};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::util::{slugify, write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 pub struct NewArgs<'a> {
     pub kind: &'a str,
@@ -84,7 +85,16 @@ pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     }
     let rel = path.strip_prefix(cwd).unwrap_or(&path);
     println!("created {}  (id={nid})", rel.display());
+    wstore::commit(cwd, &new_message(args.kind, &nid, args.parent));
     Ok(())
+}
+
+/// `<verb>: <object> <change>` — the nested repo's machine-generated message.
+fn new_message(kind: &str, nid: &str, parent: Option<&str>) -> String {
+    match parent {
+        Some(p) => format!("new: {kind} {nid} (parent {p})"),
+        None => format!("new: {kind} {nid}"),
+    }
 }
 
 /// Point a task's empty `Doc` cell at the detail card just created for it.
@@ -159,5 +169,6 @@ fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
     let text = crate::roadmap::insert_row(&text, &nid, &title, doc, &section)?;
     write_atomic(&road, &text)?;
     println!("added task {nid}: {title}  [{section}]");
+    wstore::commit(cwd, &new_message("task", &nid, args.parent));
     Ok(())
 }

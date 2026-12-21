@@ -12,6 +12,7 @@ use crate::frontmatter;
 use crate::git::Git;
 use crate::schema::Schema;
 use crate::util::{today_iso, write_atomic, PLANNING_DIR};
+use crate::wstore;
 
 pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<()> {
     let _ = schema;
@@ -113,6 +114,7 @@ pub fn run_sync(cwd: &Path, schema: &Schema, apply: bool, json: bool) -> Result<
     update_last_sync(cwd, &modules, &stamp)?;
     let cleared = clear_deltas(&body);
     frontmatter::write(&changes, &meta, &cleared)?;
+    wstore::commit(cwd, &format!("sync: compact {} deltas", deltas.len()));
     if json {
         println!(
             "{}",
@@ -212,6 +214,7 @@ pub fn run_delta(cwd: &Path, schema: &Schema, module: Option<&str>, text: &str) 
     let new_body = append_delta(&body, &format!("- {bullet}"));
     frontmatter::write(&path, &meta, &new_body)?;
     println!("recorded delta: - {bullet}");
+    wstore::commit(cwd, &format!("delta: {}", module.unwrap_or("unassigned")));
     Ok(())
 }
 
