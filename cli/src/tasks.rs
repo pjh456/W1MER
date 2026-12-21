@@ -31,9 +31,11 @@ pub const SECTIONS_FILE: &str = "sections.txt";
 /// any surviving ones into the task files and strips them from the ledger.
 pub const STATE_TASK_FIELDS: [&str; 5] = ["state", "effect", "section", "defer", "doc"];
 
-/// One task: the eight TOML keys of `task.toml`. `body` holds the full task
+/// One task: the TOML keys of `task.toml`. `body` holds the full task
 /// text; `title` is the first-sentence conclusion (max 80 chars), `effect`
-/// the first-sentence measured effect (max 240 chars).
+/// the first-sentence measured effect (max 240 chars). `goal` (max 3
+/// sentences) and `acceptance` (each item max 40 chars) are optional
+/// structured fields; `body` stays the compatibility carrier.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
@@ -51,6 +53,20 @@ pub struct Task {
     pub effect: String,
     #[serde(default)]
     pub body: String,
+    /// Goal statement: at most 3 sentences.
+    #[serde(default)]
+    pub goal: String,
+    /// Acceptance criteria: each item at most 40 chars.
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+}
+
+/// Sentence count of a goal: split on 。！？!? and count the non-empty
+/// segments; an empty goal is 0 sentences.
+pub fn goal_sentences(goal: &str) -> usize {
+    goal.split(['。', '！', '？', '!', '?'])
+        .filter(|s| !s.trim().is_empty())
+        .count()
 }
 
 fn default_state() -> String {
@@ -68,6 +84,8 @@ impl Task {
             title: title.to_string(),
             effect: String::new(),
             body: String::new(),
+            goal: String::new(),
+            acceptance: Vec::new(),
         }
     }
 
@@ -455,6 +473,8 @@ mod tests {
             title: "首句结论".into(),
             effect: "第一句。\n第二句。".into(),
             body: "全文\n带换行\n与 | 竖线".into(),
+            goal: "目标一句。目标两句。".into(),
+            acceptance: vec!["验收一条 ≤40 字".into()],
         };
         let text = render(&task).unwrap();
         assert!(text.contains("id = "), "{text}");
@@ -467,6 +487,18 @@ mod tests {
         assert_eq!(back.effect, task.effect);
         assert_eq!(back.body, task.body);
         assert_eq!(back.defer, 2);
+        // goal/acceptance round-trip: the optional fields survive the
+        // render/parse cycle unchanged.
+        assert_eq!(back.goal, task.goal);
+        assert_eq!(back.acceptance, task.acceptance);
+        // A task file without the fields reads with empty defaults.
+        let legacy: Task = toml::from_str("id = \"1\"\nstate = \"todo\"\n").unwrap();
+        assert_eq!(legacy.goal, "");
+        assert!(legacy.acceptance.is_empty());
+        // Sentence counting drives the ≤3-sentence budget.
+        assert_eq!(goal_sentences("甲。乙。丙。"), 3);
+        assert_eq!(goal_sentences("甲。乙。丙。丁。"), 4);
+        assert_eq!(goal_sentences(""), 0);
     }
 
     #[test]
@@ -523,6 +555,8 @@ mod tests {
             title: format!("t{id}"),
             effect: String::new(),
             body: String::new(),
+            goal: String::new(),
+            acceptance: Vec::new(),
         };
         let tasks = vec![
             t("02", "perf", "todo", 0),

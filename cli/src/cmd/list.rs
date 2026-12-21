@@ -185,6 +185,15 @@ fn print_task_full(cwd: &Path, id: &str) -> Result<()> {
     println!("  state:  {}", t.state);
     println!("  defer:  {}", t.defer);
     println!("  effect: {}", t.effect);
+    if !t.goal.is_empty() {
+        println!("  goal:   {}", t.goal);
+    }
+    if !t.acceptance.is_empty() {
+        println!("  acceptance:");
+        for a in &t.acceptance {
+            println!("    - {a}");
+        }
+    }
     if !t.body.is_empty() {
         println!("  body:");
         for line in t.body.lines() {

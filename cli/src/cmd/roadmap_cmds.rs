@@ -17,6 +17,10 @@ use crate::wstore;
 pub const EFFECT_MAX_CHARS: usize = 240;
 /// Title budget: one conclusion-style line (same as `new` and `trim`).
 pub const TITLE_MAX_CHARS: usize = 80;
+/// Goal budget: at most 3 sentences.
+pub const GOAL_MAX_SENTENCES: usize = 3;
+/// Acceptance budget: each criterion at most 40 chars.
+pub const ACCEPTANCE_MAX_CHARS: usize = 40;
 
 pub fn roadmap_path(cwd: &Path) -> std::path::PathBuf {
     cwd.join(crate::util::PLANNING_DIR).join("ROADMAP.md")
@@ -45,6 +49,11 @@ pub struct SetTaskArgs<'a> {
     pub doc: Option<&'a str>,
     /// Close ancestors whose descendants are now all finished.
     pub auto_close: bool,
+    /// Replace the task's goal (max 3 sentences).
+    pub goal: Option<&'a str>,
+    /// Replace the acceptance criteria when non-empty (each item max 40
+    /// chars).
+    pub acceptance: Vec<String>,
 }
 
 /// Close every ancestor whose whole subtree has just become finished.
@@ -172,11 +181,27 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             bail!("title is {n} chars (max {TITLE_MAX_CHARS})");
         }
     }
+    // The goal/acceptance budgets, same pipeline as title/effect: the
+    // structured fields stay short, the full text lives in `body`.
+    if let Some(goal) = args.goal {
+        let n = tasks::goal_sentences(goal);
+        if n > GOAL_MAX_SENTENCES {
+            bail!("goal is {n} sentences (max {GOAL_MAX_SENTENCES})");
+        }
+    }
+    for item in &args.acceptance {
+        let n = item.chars().count();
+        if n > ACCEPTANCE_MAX_CHARS {
+            bail!("acceptance item is {n} chars (max {ACCEPTANCE_MAX_CHARS}): {item}");
+        }
+    }
     if args.state.is_none()
         && args.effect.is_none()
         && args.doc.is_none()
         && !args.register_if_missing
         && args.section.is_none()
+        && args.goal.is_none()
+        && args.acceptance.is_empty()
     {
         bail!("provide --state, --effect, --section, and/or --register-if-missing for tasks");
     }
@@ -239,6 +264,12 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             tasks::ensure_section(cwd, s);
         }
     }
+    if let Some(g) = args.goal {
+        all[idx].goal = g.to_string();
+    }
+    if !args.acceptance.is_empty() {
+        all[idx].acceptance = args.acceptance.clone();
+    }
     let moved_section = args.section.is_some() && args.section != Some(old_section.as_str());
     tasks::save(cwd, &all[idx])?;
     let (new_state, new_effect) = (all[idx].state.clone(), all[idx].effect.clone());
@@ -279,6 +310,8 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
         (None, Some(sec)) => format!("section→{sec}"),
         (None, None) if args.effect.is_some() => "effect".to_string(),
         (None, None) if args.doc.is_some() => "doc".to_string(),
+        (None, None) if args.goal.is_some() => "goal".to_string(),
+        (None, None) if !args.acceptance.is_empty() => "acceptance".to_string(),
         (None, None) => "register".to_string(),
     };
     wstore::commit(cwd, &format!("set: {} {}", args.id, change));
@@ -527,6 +560,8 @@ mod tests {
             title: None,
             doc: None,
             auto_close: false,
+            goal: None,
+            acceptance: Vec::new(),
         }
     }
 
@@ -543,6 +578,8 @@ mod tests {
                 title: Some(title),
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -583,6 +620,8 @@ mod tests {
             title: "任务标题".into(),
             effect: String::new(),
             body: String::new(),
+            goal: String::new(),
+            acceptance: Vec::new(),
         };
         let zero = task_line(&t(0), false, false);
         assert!(!zero.contains("defer"), "{zero}");
@@ -613,6 +652,76 @@ mod tests {
     }
 
     #[test]
+    fn goal_and_acceptance_round_trip_with_their_budgets() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        register(cwd, "01", "测试任务");
+        // A goal of 4 sentences is rejected; 3 pass.
+        let err = run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "01",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+                goal: Some("甲。乙。丙。丁。"),
+                acceptance: Vec::new(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("4 sentences"), "{err}");
+        // An acceptance item over 40 chars is rejected with its length.
+        let err = run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "01",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+                goal: None,
+                acceptance: vec!["条".repeat(41)],
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("41 chars"), "{err}");
+        // The passing values round-trip through task.toml.
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "01",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+                goal: Some("目标一句。目标两句。"),
+                acceptance: vec!["验收一条 ≤40 字".to_string(), "验收二条".to_string()],
+            },
+        )
+        .unwrap();
+        let t = tasks::load_one(cwd, "01").unwrap().unwrap();
+        assert_eq!(t.goal, "目标一句。目标两句。");
+        assert_eq!(t.acceptance, vec!["验收一条 ≤40 字", "验收二条"]);
+        // The fields survive a re-read of the file (serde round-trip).
+        let raw = std::fs::read_to_string(cwd.join(".w1mer/tasks/01/task.toml")).unwrap();
+        assert!(raw.contains("goal = "), "{raw}");
+        assert!(raw.contains("acceptance = "), "{raw}");
+    }
+
+    #[test]
     fn set_state_touches_only_the_one_task_file() {
         let tmp = scaffold();
         let cwd = tmp.path();
@@ -630,6 +739,8 @@ mod tests {
                 title: None,
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -646,6 +757,8 @@ mod tests {
                 title: None,
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -683,6 +796,8 @@ mod tests {
                 title: None,
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();

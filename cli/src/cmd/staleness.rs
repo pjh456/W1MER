@@ -536,6 +536,8 @@ mod tests {
                     title: Some("任务"),
                     doc: None,
                     auto_close: true,
+                    goal: None,
+                    acceptance: Vec::new(),
                 },
             )
             .unwrap();

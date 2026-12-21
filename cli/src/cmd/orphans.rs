@@ -298,6 +298,8 @@ mod tests {
                 title: Some(title),
                 doc,
                 auto_close: true,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();

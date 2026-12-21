@@ -39,7 +39,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 ## Commands
 
 ```
-init | install | doctor | build | orphans | staleness | sync | archive | artifact-init | mcp
+init | install | doctor | build | orphans | staleness | sync | archive | artifact-init | mcp | lint
 new | adopt | set | list | defer | re-rank | retitle
 batch-start | batch-end | ensure | role-join | status | next | brief
 show | commits | snapshot | cargo | gate | require
@@ -51,6 +51,8 @@ Everything the Python CLI did, plus:
 | Command | Why |
 |---|---|
 | `next [--json]` | Prints the scheduling decision. `resume` if a batch is open; `sub` with a repair target plus a fresh ledger `batch` id and fixer when an issue leaf exists (reviewer/implementer/explorer null); otherwise the main reviewer / implementer / explorer table. Removes the scheduling arithmetic an orchestrator gets wrong after compaction. |
+| `new plan\|review\|results --parent <task>` | Creates a task-side document skeleton in the task's own directory (`tasks/<task>/plan.md`, `review.md`, `results.md`; further copies take numbered slots `plan-2.md`). The skeleton follows the role's template (schema `doc_templates`, built-in otherwise) and is validated against it before the write; a `plan` also fills the task's empty `doc` field. |
+| `lint [--json]` | Scans `tasks/`: every slot file against its role template (missing sections, line/char overruns, prose outside slots, with exact file lines), every other `.md` in a task directory listed as an untemplated legacy doc. Report-only: legacy docs are never rejected. `doctor` aggregates the counts as one warning. |
 | `brief` | Hard-budget (<= 200 lines) status card for sub-agent startup: current batch state, open-task counts per section, the 10 oldest open tasks, and the CI push counter when `.w1mer/ci_push_state.json` exists. Self-contained, so it replaces reading the task tree + HANDOFF + STATE together. |
 | `mcp` | Stdio MCP server (JSON-RPC 2.0) exposing the archive as seven tools (table below); every tool call runs the same CLI logic. `install` registers it in each host's config. |
 | `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
@@ -110,7 +112,27 @@ frozen_sections: [isolation, api]   # list/next skip them unless --include-froze
 lang: zh                    # Chinese doc skeletons for `new`
 staleness:
   batches: 3                # suspicious-list threshold in batch boundaries
+doc_templates:              # task-side document roles; a declared role
+  plan:                     # replaces its built-in template whole
+    total_lines: 60          # comment lines and frontmatter never count
+    sections:
+      - heading: 结论
+        max_lines: 3
+      - heading: 方案
+        max_items: 8
+        max_item_chars: 40
+        hint: "≤8 条，每条 ≤40 字"     # the slot's budget comment
 ```
+
+`doc_templates` keys are the task-side roles `plan` / `review` / `results`
+(the defaults live in the binary; see `cli/src/cmd/sidecar.rs`). The same
+template drives `new`'s skeleton and the `lint` / write-path validation.
+
+`task.toml` carries two optional structured fields beside the eight legacy
+keys: `goal` (a string, at most 3 sentences) and `acceptance` (an array of
+criteria, each at most 40 chars). `set task --goal` / `--acceptance` (the
+latter repeatable) write them with the same budget pipeline as
+`--effect`/`--title`; `body` keeps the full text for compatibility.
 
 `hooks` are the boundary's best-effort actions (unlike `gates`, a failing
 hook warns and never blocks): `batch_start` runs after the dirty check and

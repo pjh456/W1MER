@@ -308,6 +308,8 @@ mod tests {
                 title: format!("修复 with 对象寄存器被覆写的问题。{long_tail}"),
                 effect: format!("实测提升 5%。{}", "细".repeat(280)),
                 body: String::new(),
+                goal: String::new(),
+                acceptance: Vec::new(),
             },
         );
         // A task with an existing body: the overflow stacks under it.
@@ -322,6 +324,8 @@ mod tests {
                 title: format!("{}。补充说明。", "无".repeat(90)),
                 effect: String::new(),
                 body: "既有正文".into(),
+                goal: String::new(),
+                acceptance: Vec::new(),
             },
         );
 
@@ -358,6 +362,8 @@ mod tests {
                 title: format!("{}。{}", "长".repeat(90), "验".repeat(40)),
                 effect: format!("短效。{}", "效".repeat(250)),
                 body: String::new(),
+                goal: String::new(),
+                acceptance: Vec::new(),
             },
         );
         // The JSON path is the machine contract; assert on the exit code.

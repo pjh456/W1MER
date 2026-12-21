@@ -152,7 +152,7 @@ fn init_and_create_entries() {
     assert!(!list.contains("*  01"), "the star marker moved to --full");
     assert!(f.ok(&["list", "--full"]).contains("*  01"));
     assert!(f.exists(".w1mer/detail/01.md"));
-    assert!(f.exists(".w1mer/review/R_01.md"));
+    assert!(f.exists(".w1mer/tasks/01/review.md"));
     let task_file = f.read(".w1mer/tasks/01/task.toml");
     assert!(task_file.contains("detail/01.md"), "{task_file}");
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
@@ -656,12 +656,12 @@ fn domain_order_applies_to_custom_type_prefixes() {
     let f = Fixture::new();
     f.schema_replace(
         "  detail:\n",
-        "  plan:\n    dir: \"plans\"\n    id: \"PLAN_{domain}_{seq:02}\"\n    file: \"{id}.md\"\n    index: [id, title, state]\n    states: [draft, done]\n    domains: [gc, api]\n\n  detail:\n",
+        "  proposal:\n    dir: \"plans\"\n    id: \"PLAN_{domain}_{seq:02}\"\n    file: \"{id}.md\"\n    index: [id, title, state]\n    states: [draft, done]\n    domains: [gc, api]\n\n  detail:\n",
     );
     // Create `api` first so only the declared domain order can put `gc` on top.
-    f.ok(&["new", "plan", "--domain", "api", "--title", "接口"]);
-    f.ok(&["new", "plan", "--domain", "gc", "--title", "回收"]);
-    let list = f.ok(&["list", "--type", "plan"]);
+    f.ok(&["new", "proposal", "--domain", "api", "--title", "接口"]);
+    f.ok(&["new", "proposal", "--domain", "gc", "--title", "回收"]);
+    let list = f.ok(&["list", "--type", "proposal"]);
     let gc = list.find("PLAN_gc_01").expect("gc row missing");
     let api = list.find("PLAN_api_01").expect("api row missing");
     assert!(gc < api, "declared domain order ignored:\n{list}");

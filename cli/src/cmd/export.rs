@@ -93,6 +93,8 @@ mod tests {
             title: title.into(),
             effect: String::new(),
             body: String::new(),
+            goal: String::new(),
+            acceptance: Vec::new(),
         }
     }
 

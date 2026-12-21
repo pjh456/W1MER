@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 use std::path::Path;
 
 use super::series::{body_for, collect_files, next_id, valid_state};
+use super::sidecar;
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::tasks;
@@ -26,6 +27,9 @@ pub struct NewArgs<'a> {
 }
 
 pub fn run_new(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
+    if sidecar::ROLES.contains(&args.kind) {
+        return new_sidecar(cwd, schema, args);
+    }
     if let Some(title) = args.title {
         let n = title.chars().count();
         if n > TITLE_MAX_CHARS {
@@ -116,6 +120,65 @@ fn new_message(kind: &str, nid: &str, parent: Option<&str>) -> String {
     }
 }
 
+/// A task-side document (`plan` / `review` / `results`) in the task's own
+/// directory: `tasks/<task>/plan.md`, and `plan-2.md`, `plan-3.md`, ... for
+/// further copies of the same role.
+///
+/// Steps:
+///
+/// - the parent task must exist in the live `tasks/` tree;
+/// - the skeleton comes from the role's template (schema `doc_templates`
+///   override, built-in otherwise) and is validated against it before the
+///   write, so a broken project override fails here with exact positions;
+/// - a `plan` fills the task's empty `doc` field, the same convenience the
+///   detail series gets via `link_to_task_doc`.
+fn new_sidecar(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
+    let parent = args.parent.ok_or_else(|| {
+        anyhow::anyhow!(
+            "a task-side {} needs --parent <task> (it lands in tasks/<task>/)",
+            args.kind
+        )
+    })?;
+    let _guard = crate::state::lock(cwd)?;
+    let Some(mut task) = tasks::load_one(cwd, parent)? else {
+        bail!("task {parent} not found in tasks/");
+    };
+    let task_dir = tasks::tree_under(&tasks::dir(cwd), &task.id);
+    std::fs::create_dir_all(&task_dir)?;
+    let tpl = sidecar::template_for(schema, args.kind);
+    let body = sidecar::skeleton(args.kind, &tpl);
+    let violations = sidecar::validate(&body, &tpl);
+    if !violations.is_empty() {
+        bail!(
+            "template for {} produced an invalid skeleton: {}",
+            args.kind,
+            violations
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+    }
+    let path = sidecar::next_slot(&task_dir, args.kind);
+    std::fs::write(&path, &body)?;
+    let rel = path
+        .strip_prefix(cwd)
+        .unwrap_or(&path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    println!("created {rel}  (task {parent})",);
+    if args.kind == "plan" {
+        let current = task.doc.trim();
+        if current.is_empty() || current == "—" || current == "-" {
+            task.doc = rel.clone();
+            tasks::save(cwd, &task)?;
+            println!("linked task {parent} doc -> {rel}");
+        }
+    }
+    wstore::commit(cwd, &format!("new: {} {parent}", args.kind));
+    Ok(())
+}
+
 /// Point a task's empty `doc` field at the detail card just created for it.
 ///
 /// The explorer runs `new detail --parent <task>` but often forgets the second
@@ -183,6 +246,7 @@ fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::roadmap_cmds::{run_set_task, SetTaskArgs};
     use crate::schema::Schema;
 
     fn scaffold() -> tempfile::TempDir {
@@ -257,6 +321,97 @@ mod tests {
             );
         }
         assert_eq!(frontmatter::get(&meta, "task"), Some(""));
+    }
+
+    #[test]
+    fn new_sidecar_roles_land_in_the_task_directory_with_slots() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let schema = Schema::load(cwd).unwrap();
+        // Register the parent task, then create the three roles.
+        run_set_task(
+            cwd,
+            &schema,
+            &SetTaskArgs {
+                id: "12",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("任务十二"),
+                doc: None,
+                auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
+            },
+        )
+        .unwrap();
+        let args = |kind: &'static str| NewArgs {
+            kind,
+            parent: Some("12"),
+            title: None,
+            doc: None,
+            slug: None,
+            domain: None,
+            state: None,
+            section: None,
+        };
+        run_new(cwd, &Schema::load(cwd).unwrap(), &args("plan")).unwrap();
+        run_new(cwd, &Schema::load(cwd).unwrap(), &args("review")).unwrap();
+        run_new(cwd, &Schema::load(cwd).unwrap(), &args("results")).unwrap();
+        // A second plan of the same task takes the numbered slot.
+        run_new(cwd, &Schema::load(cwd).unwrap(), &args("plan")).unwrap();
+        let dir = cwd.join(".w1mer/tasks/12");
+        assert!(dir.join("plan.md").is_file());
+        assert!(dir.join("plan-2.md").is_file());
+        assert!(dir.join("review.md").is_file());
+        assert!(dir.join("results.md").is_file());
+        // The plan skeleton validates against the built-in template and
+        // filled the task's empty doc field.
+        let tpl = sidecar::template_for(&Schema::load(cwd).unwrap(), "plan");
+        let text = std::fs::read_to_string(dir.join("plan.md")).unwrap();
+        assert!(sidecar::validate(&text, &tpl).is_empty());
+        let t = tasks::load_one(cwd, "12").unwrap().unwrap();
+        assert_eq!(t.doc, ".w1mer/tasks/12/plan.md");
+    }
+
+    #[test]
+    fn new_sidecar_needs_a_parent_and_rejects_unknown_tasks() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let schema = Schema::load(cwd).unwrap();
+        let err = run_new(
+            cwd,
+            &schema,
+            &NewArgs {
+                kind: "plan",
+                parent: None,
+                title: None,
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("--parent"), "{err}");
+        let err = run_new(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &NewArgs {
+                kind: "plan",
+                parent: Some("99"),
+                title: None,
+                doc: None,
+                slug: None,
+                domain: None,
+                state: None,
+                section: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("99"), "{err}");
     }
 
     #[test]

@@ -189,6 +189,8 @@ mod tests {
                 title: Some("任务"),
                 doc: None,
                 auto_close: true,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -245,6 +247,8 @@ mod tests {
                 title: Some("父"),
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -260,6 +264,8 @@ mod tests {
                 title: Some("子"),
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -286,6 +292,8 @@ mod tests {
                 title: None,
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();

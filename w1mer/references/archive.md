@@ -24,6 +24,12 @@ w1mer new <type> [--parent <id>] [--title "..." (max 80 chars)] [--doc "..." (ta
                                   [--section <s> (task: section name under tasks/;
                                   template: perf/bug/feature/infra/backlog)]
                                   [--state <s>]   # default: type's first state
+                                  # kinds plan / review / results are task-side
+                                  # documents: they need --parent and land as
+                                  # tasks/<task>/plan.md, review.md, results.md
+                                  # (numbered slots for further copies)
+w1mer lint [--json]               # task-side docs against their role templates;
+                                  # report-only, legacy docs are listed not rejected
 w1mer adopt <type> <path> [--title "..."] [--task <id>] [--slug <text>]
                                   [--domain <d>] [--state <s>]
                                   [--all] [--include-referenced]
@@ -35,6 +41,9 @@ w1mer set <type> <id> --state <state> [--effect "..." (task rows; max 240 chars)
                                     sections — re-prioritization)]
                                    [--register-if-missing (task)
                                     --title "..." --doc "..." --section <s>]
+                                   [--goal "..." (task: max 3 sentences)
+                                    --acceptance "<criterion>" (task: repeatable,
+                                    each max 40 chars)]
                                    [--no-auto-parent (task)]
 w1mer batch-start <task> [--type main|sub] [--allow-dirty] [--skip-gates]
 w1mer batch-end <task> [--allow-dirty] [--skip-gates]
@@ -95,9 +104,17 @@ w1mer require --min <version>                # fail on a stale binary
 ```
 
 Projects can extend `schema.yaml` with `gates:`, `hooks:`, `show_exclude:`,
-`frozen_sections:`, `min_cli:` and per-type `recursive:`; `new` also honors
-`.w1mer/templates/<type>.md` overrides so the generated skeleton matches the
-project's own doc style. `hooks:` declares the boundary's best-effort
+`frozen_sections:`, `min_cli:`, `doc_templates:` and per-type `recursive:`;
+`new` also honors `.w1mer/templates/<type>.md` overrides so the generated
+skeleton matches the project's own doc style. `doc_templates:` declares the
+task-side roles (`plan` / `review` / `results`): section structure and line /
+char budgets. A declared role replaces its built-in template whole (plan 60
+lines, review 40, results 20); the same template drives the `new` skeleton
+and the `lint` / write-path validation, and frontmatter plus `<!-- -->`
+comment lines never count against the budgets. `task.toml` carries two
+optional structured fields: `goal` (max 3 sentences) and `acceptance` (each
+item max 40 chars), written by `set task --goal` / `--acceptance`; `body`
+keeps the full text. `hooks:` declares the boundary's best-effort
 actions (`batch_start` runs after the dirty check and before the artifact
 copy, `batch_end` after the gates pass); a failing hook warns with its
 command and exit code and never blocks the batch, and `w1mer doctor` lists

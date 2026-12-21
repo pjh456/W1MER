@@ -781,6 +781,8 @@ mod tests {
                 title: Some("test262 修复"),
                 doc: Some("detail/1336_test262_方向根因分析.md"),
                 auto_close: true,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();
@@ -796,6 +798,8 @@ mod tests {
                 title: Some("多 case 词法"),
                 doc: Some("review/R_204_词法.md"),
                 auto_close: true,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();

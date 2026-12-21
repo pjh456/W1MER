@@ -212,6 +212,12 @@ enum Cmd {
         /// Do not auto-close/reopen ancestors when the subtree changes
         #[arg(long = "no-auto-parent", visible_alias = "no-auto-close")]
         no_auto_parent: bool,
+        /// Replace the task goal (max 3 sentences)
+        #[arg(long)]
+        goal: Option<String>,
+        /// Replace the acceptance criteria (repeatable; each item max 40 chars)
+        #[arg(long = "acceptance")]
+        acceptance: Vec<String>,
     },
     /// List entries (task default: todo + issue)
     List {
@@ -292,7 +298,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Append one architecture-impact delta to detail/CHANGES.md
+    /// Append one architecture-impact delta to CHANGES.md
     Delta {
         /// Target module name from codebase/INDEX.md
         #[arg(short, long)]
@@ -322,6 +328,13 @@ enum Cmd {
     Gate {
         #[arg(long, default_value = "batch_end")]
         phase: String,
+    },
+    /// Lint the task-side documents against their role templates
+    /// (report-only: legacy docs are listed, never rejected)
+    Lint {
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
     },
     /// Fail unless this binary is at least <version> (skill/binary drift guard)
     Require {
@@ -578,6 +591,8 @@ fn real_main() -> Result<i32> {
             title,
             doc,
             no_auto_parent,
+            goal,
+            acceptance,
         } => {
             if kind == "task" {
                 let register = if *register_if_missing {
@@ -597,6 +612,8 @@ fn real_main() -> Result<i32> {
                         title: title.as_deref(),
                         doc: doc.as_deref(),
                         auto_close: !*no_auto_parent,
+                        goal: goal.as_deref(),
+                        acceptance: acceptance.clone(),
                     },
                 )?
             } else {
@@ -699,6 +716,7 @@ fn real_main() -> Result<i32> {
             return cmd::doctor::run(&cwd, &schema, *json, *verbose, *fix)
         }
         Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,
+        Cmd::Lint { json } => cmd::lint::run(&cwd, &schema, *json)?,
         Cmd::Require { .. } => unreachable!(),
         Cmd::Archive {
             keep_recent,

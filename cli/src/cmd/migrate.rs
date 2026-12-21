@@ -105,6 +105,8 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
                     title: String::new(),
                     effect: String::new(),
                     body: String::new(),
+                    goal: String::new(),
+                    acceptance: Vec::new(),
                 };
                 write_task(&root, &ancestor)?;
                 synthesized.insert(prefix.clone());
@@ -172,6 +174,8 @@ fn task_from_row(row: &crate::roadmap::TaskRow) -> Task {
         title,
         effect: row.cells[4].clone(),
         body: row.title().to_string(),
+        goal: String::new(),
+        acceptance: Vec::new(),
     }
 }
 
@@ -300,6 +304,8 @@ mod tests {
                 title: None,
                 doc: None,
                 auto_close: false,
+                goal: None,
+                acceptance: Vec::new(),
             },
         )
         .unwrap();

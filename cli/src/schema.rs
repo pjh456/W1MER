@@ -43,10 +43,57 @@ pub struct Schema {
     /// whose anchors changed counts as suspicious.
     #[serde(default)]
     pub staleness: StalenessCfg,
+    /// Per-role overrides for the task-side document skeletons (`plan`,
+    /// `review`, `results`). A role absent here keeps its built-in template
+    /// (see `cmd::sidecar`); a declared role replaces it whole.
+    #[serde(default)]
+    pub doc_templates: BTreeMap<String, DocTemplate>,
     /// Unknown keys are preserved on read (forward compatibility).
     #[serde(flatten)]
     #[allow(dead_code)]
     pub extra: BTreeMap<String, serde_yaml_ng::Value>,
+}
+
+/// One `doc_templates:` entry: the section structure and line/char budgets
+/// of a task-side document role.
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct DocTemplate {
+    /// Total line budget of the whole document. Frontmatter lines and
+    /// `<!-- -->` comment lines do not count against it.
+    #[serde(default = "default_doc_total_lines")]
+    pub total_lines: usize,
+    /// The required sections, in skeleton order.
+    #[serde(default)]
+    pub sections: Vec<DocSection>,
+}
+
+fn default_doc_total_lines() -> usize {
+    60
+}
+
+/// One required section of a [`DocTemplate`]: a `## <heading>` slot with
+/// its budget. An empty section is an unfilled slot and stays valid; the
+/// budgets only bind once content appears.
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct DocSection {
+    /// The exact `## ` heading text.
+    pub heading: String,
+    /// Maximum content lines in the section (non-comment, non-blank).
+    #[serde(default)]
+    pub max_lines: Option<usize>,
+    /// Maximum list items (non-blank, non-comment lines).
+    #[serde(default)]
+    pub max_items: Option<usize>,
+    /// Maximum characters per item, counted after trimming.
+    #[serde(default)]
+    pub max_item_chars: Option<usize>,
+    /// The section holds a single word from this set; an unfilled slot is
+    /// allowed, a filled one must match exactly.
+    #[serde(default)]
+    pub one_of: Vec<String>,
+    /// Guidance printed as the slot's budget comment in the skeleton.
+    #[serde(default)]
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]

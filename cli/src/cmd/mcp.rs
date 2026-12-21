@@ -294,7 +294,7 @@ fn task_tool(cwd: &Path, args: &Value) -> Result<String> {
             let id = req(args, "id")?;
             let kind = str_arg(args, "type").unwrap_or("task");
             let mut a = vec!["set".to_string(), kind.to_string(), id.to_string()];
-            for flag in ["state", "effect", "section", "title", "doc"] {
+            for flag in ["state", "effect", "section", "title", "doc", "goal"] {
                 if let Some(v) = str_arg(args, flag) {
                     a.push(format!("--{flag}"));
                     a.push(v.to_string());

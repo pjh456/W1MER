@@ -93,3 +93,39 @@ min_cli: "0.3.0"
 
 # Sections that `list` / `next` skip unless `--include-frozen` is passed.
 # frozen_sections: [isolation, api]
+
+# Task-side document roles: `new plan|review|results --parent <task>`
+# materializes the skeleton in the task's directory, and `w1mer lint`
+# validates it against the same template. A declared role replaces the
+# built-in one (plan 60 lines / review 40 / results 20) whole; the built-ins
+# live in cli/src/cmd/sidecar.rs. Comment lines and frontmatter never count
+# against the budgets.
+# doc_templates:
+#   plan:
+#     total_lines: 60
+#     sections:
+#       - heading: 结论
+#         max_lines: 3
+#       - heading: 方案
+#         max_items: 8
+#         max_item_chars: 40
+#       - heading: 改动面
+#         max_lines: 6
+#       - heading: 验证
+#         max_items: 4
+#   review:
+#     total_lines: 40
+#     sections:
+#       - heading: 判定
+#         one_of: [pass, issue, fail]
+#       - heading: 问题清单
+#         max_items: 10
+#         max_item_chars: 60
+#       - heading: 证据
+#   results:
+#     total_lines: 20
+#     sections:
+#       - heading: 效果
+#         max_lines: 1
+#       - heading: 数据
+#         max_lines: 10

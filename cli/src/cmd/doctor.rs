@@ -441,6 +441,18 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         ));
     }
 
+    // 2c. Lint: task-side template violations and legacy docs, aggregated
+    // as one warning; `w1mer lint` lists them.
+    let lint = crate::cmd::lint::scan(cwd, schema);
+    if !lint.violations.is_empty() || !lint.legacy.is_empty() {
+        report.warn(format!(
+            "lint: {} template violation(s) and {} legacy doc(s) in tasks/ \
+             (`w1mer lint` lists them)",
+            lint.violations.len(),
+            lint.legacy.len()
+        ));
+    }
+
     // 3. STATE ledger.
     let sp = state_path(cwd);
     if sp.exists() {
