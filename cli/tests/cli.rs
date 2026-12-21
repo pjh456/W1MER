@@ -1387,6 +1387,94 @@ fn doctor_flags_review_mismatch_and_duplicate_orientation_maps() {
 }
 
 #[test]
+fn doctor_derives_review_state_from_a_task_side_verdict() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["new", "review", "--parent", "01"]);
+    // The current skeleton has no frontmatter; the reviewer fills the verdict.
+    f.write(
+        ".w1mer/tasks/01/review.md",
+        "<!-- review.md -->\n\n## 判定\n\npass\n\n## 问题清单\n\n无\n\n## 证据\n\n探针\n",
+    );
+    f.ok(&["set", "task", "01", "--state", "reviewed"]);
+
+    let compact = f.ok(&["doctor"]);
+    assert!(!compact.contains("task/review state mismatch"), "{compact}");
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(!verbose.contains("review/task mismatch"), "{verbose}");
+    assert!(!verbose.contains("tasks/01/review.md"), "{verbose}");
+}
+
+#[test]
+fn doctor_flags_task_side_issue_verdict_against_a_todo_task() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["new", "review", "--parent", "01"]);
+    f.write(
+        ".w1mer/tasks/01/review.md",
+        "## 判定\n\n`ISSUE`\n\n## 问题清单\n\n- P1 | a.rs:f | 问题\n\n## 证据\n\n探针\n",
+    );
+
+    let compact = f.ok(&["doctor"]);
+    assert!(
+        compact.contains("1 task/review state mismatch(es)"),
+        "{compact}"
+    );
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        verbose.contains("review/task mismatch — 01: review state is issues but task is todo"),
+        "{verbose}"
+    );
+}
+
+#[test]
+fn doctor_treats_an_unfilled_task_side_review_template_as_unfinished() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["new", "review", "--parent", "01"]);
+    f.ok(&["set", "task", "01", "--state", "reviewed"]);
+
+    let compact = f.ok(&["doctor"]);
+    assert!(
+        compact.contains("1 task/review state mismatch(es)"),
+        "{compact}"
+    );
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        verbose
+            .contains("review/task mismatch — 01: reviewed but tasks/01/review.md has no ## 判定 verdict (unfinished)"),
+        "{verbose}"
+    );
+}
+
+#[test]
+fn doctor_keeps_legacy_frontmatter_review_state_behavior() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.write(
+        ".w1mer/review/R_01.md",
+        "---\nid: R_01\ntitle: review\nstate: ok\n---\n",
+    );
+    f.ok(&["set", "task", "01", "--state", "reviewed"]);
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(!verbose.contains("review/task mismatch"), "{verbose}");
+
+    f.write(
+        ".w1mer/review/R_01.md",
+        "---\nid: R_01\ntitle: review\nstate: issues\n---\n",
+    );
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(
+        verbose.contains("reviewed but review state is issues"),
+        "{verbose}"
+    );
+
+    f.ok(&["set", "task", "01", "--state", "issue"]);
+    let verbose = f.ok(&["doctor", "--verbose"]);
+    assert!(!verbose.contains("review/task mismatch"), "{verbose}");
+}
+
+#[test]
 fn install_supports_project_dir_and_dry_run() {
     let f = Fixture::new();
     let dry = f.ok(&[

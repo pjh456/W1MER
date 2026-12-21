@@ -20,11 +20,11 @@ Prebuilt binaries are attached to every `v*` tag
 curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
 
 # or grab a specific asset by hand
-curl -fsSL https://github.com/pjh456/W1MER/releases/download/v0.5.2/w1mer-v0.5.2-x86_64-unknown-linux-gnu.tar.gz | tar -xz
-sudo install -m755 w1mer-v0.5.2-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
+curl -fsSL https://github.com/pjh456/W1MER/releases/download/v0.5.3/w1mer-v0.5.3-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+sudo install -m755 w1mer-v0.5.3-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
 ```
 
-Windows: download `w1mer-v0.5.2-x86_64-pc-windows-msvc.zip` and put
+Windows: download `w1mer-v0.5.3-x86_64-pc-windows-msvc.zip` and put
 `w1mer.exe` on `PATH` (the shell installer is POSIX-only).
 
 Or build from source:
@@ -100,7 +100,7 @@ tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
 ### Optional schema keys
 
 ```yaml
-min_cli: "0.5.2"            # doctor errors on an older binary
+min_cli: "0.5.3"            # doctor errors on an older binary
 gates:
   batch_start: ["bash scripts/check_docs.sh"]
   batch_end:

@@ -37,13 +37,13 @@ w1mer roadmap export            # 从 .w1mer/tasks/ 任务树重新生成 ROADMA
 w1mer lint                      # 按角色模板检查任务侧文档
 w1mer doctor                    # 档案 / 安装 / 路线图健康检查
 w1mer archive                   # 把已关闭任务树搬进 tasks_archive/
-w1mer require --min 0.5.2       # 拦住过期二进制
+w1mer require --min 0.5.3       # 拦住过期二进制
 ```
 
 skill 文本本身仍要装进宿主的 skill 目录——例如
 `npx skills add pjh456/w1mer -a opencode -g`，或把 `w1mer/` 复制到
 `~/.agents/skills/w1mer/`。CLI 与 skill 一起发版：会话开始时跑
-`w1mer require --min 0.5.2`（本 skill 对应的版本）。
+`w1mer require --min 0.5.3`（本 skill 对应的版本）。
 
 完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
 `min_cli`）见 [`cli/README.md`](../cli/README.md)。原

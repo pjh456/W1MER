@@ -104,6 +104,85 @@ pub fn doc_cell_exists(cwd: &Path, schema: &Schema, cell: &str) -> bool {
     doc_cell_status(cwd, schema, cell).0 == "ok"
 }
 
+/// Normalize a review verdict word to the task-side review states.
+///
+/// `pass` and `ok` mean `ok`; `issue`, `issues` and `fail` mean `issues`.
+/// Case is ignored and surrounding punctuation / markdown emphasis is
+/// trimmed. Any other text has no verdict.
+pub fn normalize_review_verdict(raw: &str) -> Option<&'static str> {
+    let word = raw.trim().trim_matches(|c: char| !c.is_alphanumeric());
+    match word.to_ascii_lowercase().as_str() {
+        "pass" | "ok" => Some("ok"),
+        "issue" | "issues" | "fail" => Some("issues"),
+        _ => None,
+    }
+}
+
+/// Read the verdict from a review body's `## 判定` section.
+///
+/// The first non-empty, non-comment line after the heading is the verdict;
+/// an unfilled skeleton comment or a missing section yields `None`.
+pub fn review_verdict_from_body(text: &str) -> Option<&'static str> {
+    let normalized = text.replace("\r\n", "\n");
+    let (_, body) = frontmatter::parse(&normalized);
+    let mut in_section = false;
+    let mut in_comment = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if in_comment {
+            if trimmed.contains("-->") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if !in_section {
+            if trimmed
+                .strip_prefix("## ")
+                .map(str::trim)
+                .is_some_and(|h| h == "判定")
+            {
+                in_section = true;
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("<!--") {
+            if !trimmed.contains("-->") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            return None;
+        }
+        return normalize_review_verdict(trimmed);
+    }
+    None
+}
+
+/// Resolve the review state of a document.
+///
+/// Frontmatter `state` wins when present (legacy migrated reviews use
+/// `ok`/`issues`). Task-side review docs written from the current template
+/// carry no frontmatter, so their state comes from the `## 判定` verdict.
+pub fn review_state_for(path: &Path, rel: &str) -> Option<String> {
+    if let Ok(meta) = frontmatter::read_meta(path) {
+        if let Some(state) = frontmatter::get(&meta, "state") {
+            return Some(state.to_string());
+        }
+    }
+    if rel.starts_with("tasks/") && path.is_file() {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Some(state) = review_verdict_from_body(&text) {
+                return Some(state.to_string());
+            }
+        }
+    }
+    None
+}
+
 /// Relative path (under `.w1mer/`) of a task's review doc, plus existence.
 ///
 /// The task-side slot (`tasks/<task>/review.md`) wins when it exists — the
@@ -418,6 +497,59 @@ mod tests {
         );
         assert_eq!(doc_cell_status(tmp.path(), &schema, "plan.md").0, "ok");
         assert!(doc_cell_exists(tmp.path(), &schema, "RFC_01_design.md"));
+    }
+
+    #[test]
+    fn review_verdict_reads_the_first_non_comment_line_under_the_heading() {
+        assert_eq!(
+            review_verdict_from_body(
+                "<!-- skeleton -->\n\n## 判定\n\n<!-- pass | issue -->\n`Pass`\n"
+            ),
+            Some("ok")
+        );
+        assert_eq!(
+            review_verdict_from_body("## 判定\n\n**ISSUE**。\n\n## 问题清单\n无\n"),
+            Some("issues")
+        );
+        assert_eq!(
+            review_verdict_from_body("---\nid: R_01\nstate: ok\n---\n## 判定\nfail\n"),
+            Some("issues")
+        );
+        // Unfilled template comments and later sections do not supply a verdict.
+        assert_eq!(
+            review_verdict_from_body(
+                "## 判定\n<!-- 一词：pass | issue | fail -->\n## 证据\npass\n"
+            ),
+            None
+        );
+        assert_eq!(review_verdict_from_body("## 判定\nmaybe\n"), None);
+        assert_eq!(review_verdict_from_body("# Review\n"), None);
+    }
+
+    #[test]
+    fn review_state_prefers_frontmatter_and_falls_back_for_task_side_docs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join("R_01.md");
+        std::fs::write(&legacy, "---\nstate: issues\n---\n## 判定\npass\n").unwrap();
+        assert_eq!(
+            review_state_for(&legacy, "review/R_01.md").as_deref(),
+            Some("issues")
+        );
+        let sidecar = tmp.path().join("review.md");
+        std::fs::write(&sidecar, "## 判定\npass\n").unwrap();
+        assert_eq!(
+            review_state_for(&sidecar, "tasks/01/review.md").as_deref(),
+            Some("ok")
+        );
+        // Legacy non-task-side docs without frontmatter state stay unresolved.
+        assert_eq!(review_state_for(&sidecar, "review/R_01.md"), None);
+        // Existing sidecars without a verdict also stay unresolved.
+        std::fs::write(&sidecar, "## 判定\n<!-- 一词：pass | issue | fail -->\n").unwrap();
+        assert_eq!(review_state_for(&sidecar, "tasks/01/review.md"), None);
+        assert_eq!(
+            review_state_for(&tmp.path().join("missing.md"), "tasks/01/review.md"),
+            None
+        );
     }
 
     #[test]

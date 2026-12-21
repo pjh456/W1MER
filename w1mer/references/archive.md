@@ -8,7 +8,11 @@ their table format is parsed only by the one-time `w1mer roadmap migrate`.
 
 Task-side documents live beside `task.toml` in the task directory
 (`plan.md`, `review.md`, `results.md`, with numbered slots for further
-copies). Other document types keep pure-id files with six-field frontmatter;
+copies). The task-side review verdict is the first line under `## 判定`
+(`pass`/`ok` -> `ok`, `issue`/`issues`/`fail` -> `issues`); `w1mer doctor`
+uses that verdict when the review has no frontmatter `state`, while legacy
+reviews keep their frontmatter state. Other document types keep pure-id files
+with six-field frontmatter;
 residual domain logs and ownerless docs land in `.w1mer/docs/<series>/`. The
 older series directories (`review`, `detail`, `bug_reason`, `performance`,
 `results`) are retired by `w1mer relocate`. Humans read through `w1mer list`

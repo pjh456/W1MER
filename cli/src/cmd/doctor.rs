@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::assets;
-use crate::cmd::series::{doc_cell_status, review_doc_for, walk};
+use crate::cmd::series::{doc_cell_status, review_doc_for, review_state_for, walk};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::tasks;
@@ -421,14 +421,19 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
         // Review doc state must agree with the task it belongs to.
         let mut review_mismatches = Vec::new();
         for row in &rows {
-            let (rel, _) = review_doc_for(cwd, schema, &row.id);
+            let (rel, exists) = review_doc_for(cwd, schema, &row.id);
             let path = root.join(&rel);
-            let Some(state) = frontmatter::read_meta(&path)
-                .ok()
-                .and_then(|meta| frontmatter::get(&meta, "state").map(str::to_string))
-            else {
+            let Some(state) = review_state_for(&path, &rel) else {
                 if row.state == "reviewed" {
-                    review_mismatches.push(format!("{}: reviewed but {rel} is missing", row.id));
+                    if exists && rel.starts_with("tasks/") {
+                        review_mismatches.push(format!(
+                            "{}: reviewed but {rel} has no ## 判定 verdict (unfinished)",
+                            row.id
+                        ));
+                    } else {
+                        review_mismatches
+                            .push(format!("{}: reviewed but {rel} is missing", row.id));
+                    }
                 }
                 continue;
             };
