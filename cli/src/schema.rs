@@ -22,6 +22,12 @@ pub struct Schema {
     pub defaults: BTreeMap<String, BTreeMap<String, serde_yaml_ng::Value>>,
     #[serde(default)]
     pub gates: Gates,
+    /// Project-defined boundary actions (best effort): `hooks.batch_start`
+    /// runs after the dirty check and before the artifact copy;
+    /// `hooks.batch_end` runs after the gates pass. A failing hook warns
+    /// with its command and exit code and never blocks the batch.
+    #[serde(default)]
+    pub hooks: Gates,
     /// File patterns hidden from `w1mer show` (lockfiles, generated blobs, ...).
     #[serde(default)]
     pub show_exclude: Vec<String>,

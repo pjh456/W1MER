@@ -77,6 +77,16 @@ min_cli: "0.3.0"
 #     - "bash scripts/check_docs.sh"
 #     - "python3 .w1mer/scripts/check_roadmap.py --quiet"
 
+# Project boundary hooks: best-effort actions, not verification gates.
+# `batch_start` runs after the dirty check and before the artifact copy
+# (clean up first, then copy); `batch_end` runs after the gates pass.
+# A failing hook warns with its command and exit code and never blocks the
+# batch. Uncomment and adapt:
+# hooks:
+#   batch_start:
+#     - "bash .w1mer/scripts/prune_debug.sh"   # prune stale build products
+#   batch_end: []
+
 # Files hidden from `w1mer show` (lockfiles, generated blobs). `--all-files`
 # shows them anyway.
 # show_exclude: ["Cargo.lock", "*.lock", "benchmark_baseline.json"]

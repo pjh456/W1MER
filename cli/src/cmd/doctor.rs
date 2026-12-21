@@ -630,6 +630,22 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         }
     }
 
+    // 9. Batch hooks: informational listing of the configured boundary
+    // commands. A project without hooks says nothing.
+    if !schema.hooks.batch_start.is_empty() || !schema.hooks.batch_end.is_empty() {
+        let mut parts = Vec::new();
+        if !schema.hooks.batch_start.is_empty() {
+            parts.push(format!(
+                "batch_start: {}",
+                schema.hooks.batch_start.join("; ")
+            ));
+        }
+        if !schema.hooks.batch_end.is_empty() {
+            parts.push(format!("batch_end: {}", schema.hooks.batch_end.join("; ")));
+        }
+        report.warn(format!("batch hooks ({})", parts.join(", ")));
+    }
+
     if json {
         let payload = serde_json::json!({
             "errors": report.errors,

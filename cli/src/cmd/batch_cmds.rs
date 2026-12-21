@@ -64,6 +64,36 @@ pub fn run_gates(cwd: &Path, commands: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Run the project's boundary hooks: best-effort actions, not verification
+/// gates. A failing hook warns with the command and the exit code and the
+/// batch continues — hooks clean up and prepare (pruning stale build
+/// products, ...), they never block a boundary.
+pub fn run_hooks(cwd: &Path, commands: &[String], phase: &str) {
+    for cmd in commands {
+        let status = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .arg("/C")
+                .arg(cmd)
+                .current_dir(cwd)
+                .status()
+        } else {
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(cmd)
+                .current_dir(cwd)
+                .status()
+        };
+        match status {
+            Ok(s) if s.success() => {}
+            Ok(s) => eprintln!(
+                "warning: {phase} hook failed (exit {}): {cmd}",
+                s.code().unwrap_or(-1)
+            ),
+            Err(e) => eprintln!("warning: {phase} hook cannot run: {cmd}: {e}"),
+        }
+    }
+}
+
 /// Stage the committed build's artifacts for the readers: one synchronous
 /// copy per batch, keyed on the base commit recorded in the ledger, so
 /// `ensure` re-entry never copies twice.
@@ -113,6 +143,10 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
     }
     // The gate runs inside start_task and may refuse; only persist on success.
     state::start_task(&mut st, args.task, args.kind, &head, true)?;
+    // Hooks run after the dirty check and before the artifact copy: the
+    // cleanup they do (pruning stale build products, ...) is what the copy
+    // engine then sees. A failing hook warns and never blocks the batch.
+    run_hooks(cwd, &schema.hooks.batch_start, "batch_start");
     // The copy must finish before batch-start returns: the new implementer's
     // first build must not interleave with it.
     stage_artifacts(cwd, &mut st, args.task, &head)?;
@@ -151,6 +185,10 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     if !args.skip_gates {
         run_gates(cwd, &schema.gates.batch_end)?;
     }
+    // Hooks run after the gates pass: the verification said the boundary is
+    // safe to cross, the hooks do the follow-up actions. A failing hook
+    // warns and never blocks the batch.
+    run_hooks(cwd, &schema.hooks.batch_end, "batch_end");
     let git = Git::new(cwd);
     if !args.allow_dirty {
         if let Some(files) = dirty_blocker(&git)? {

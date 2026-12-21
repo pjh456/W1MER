@@ -94,12 +94,21 @@ gates:
   batch_end:
     - "bash scripts/check_docs.sh"
     - "python3 .w1mer/scripts/check_roadmap.py --quiet"
+hooks:
+  batch_start: ["bash .w1mer/scripts/prune_debug.sh"]   # best-effort actions
+  batch_end: []
 show_exclude: ["Cargo.lock", "*.lock", "benchmark_baseline.json"]
 frozen_sections: [isolation, api]   # list/next skip them unless --include-frozen
 lang: zh                    # Chinese doc skeletons for `new`
 staleness:
   batches: 3                # suspicious-list threshold in batch boundaries
 ```
+
+`hooks` are the boundary's best-effort actions (unlike `gates`, a failing
+hook warns and never blocks): `batch_start` runs after the dirty check and
+before the artifact copy, `batch_end` runs after the gates pass. Commands go
+through `sh -c` in the project root; `w1mer doctor` lists the configured
+hooks as an informational item.
 
 Per-type `recursive: true` scans subdirectories (e.g. a legacy
 `detail/explore/` tree); `open_states` / `closed_states` override which task

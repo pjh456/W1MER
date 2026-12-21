@@ -94,10 +94,14 @@ w1mer archive [--keep-recent N] [--dry-run]  # move closed rows and ledger entri
 w1mer require --min <version>                # fail on a stale binary
 ```
 
-Projects can extend `schema.yaml` with `gates:`, `show_exclude:`,
+Projects can extend `schema.yaml` with `gates:`, `hooks:`, `show_exclude:`,
 `frozen_sections:`, `min_cli:` and per-type `recursive:`; `new` also honors
 `.w1mer/templates/<type>.md` overrides so the generated skeleton matches the
-project's own doc style.
+project's own doc style. `hooks:` declares the boundary's best-effort
+actions (`batch_start` runs after the dirty check and before the artifact
+copy, `batch_end` after the gates pass); a failing hook warns with its
+command and exit code and never blocks the batch, and `w1mer doctor` lists
+the configured hooks as an informational item.
 
 ## MCP server
 

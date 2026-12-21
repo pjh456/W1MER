@@ -608,6 +608,36 @@ fn project_gates_are_enforced() {
 }
 
 #[test]
+fn batch_hooks_run_best_effort_and_never_block() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    // The batch_start hook writes a marker; the batch_end hook fails.
+    f.schema_append(
+        "hooks:\n  batch_start: [\"touch .w1mer/hook_marker\"]\n  batch_end: [\"exit 1\"]\n",
+    );
+    full_batch(&f, "01", "main");
+    assert!(
+        f.exists(".w1mer/hook_marker"),
+        "the batch_start hook did not run"
+    );
+
+    // A failing batch_end hook warns with the command and the exit code,
+    // and the boundary closes anyway.
+    let out = f.run(&["batch-end", "01"]);
+    assert!(
+        out.status.success(),
+        "batch-end must survive a failing hook"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("batch_end hook failed"), "{stderr}");
+    assert!(stderr.contains("exit 1"), "{stderr}");
+
+    // Doctor lists the configured hooks as an informational item.
+    let dout = String::from_utf8_lossy(&f.run(&["doctor"]).stdout).to_string();
+    assert!(dout.contains("batch hooks (batch_start:"), "{dout}");
+}
+
+#[test]
 fn custom_type_can_link_its_doc_to_the_parent_task() {
     let f = Fixture::new();
     f.schema_replace(
