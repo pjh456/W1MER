@@ -42,8 +42,9 @@ The volatile material lives beside the tasks it belongs to: task-side
 documents in `tasks/<task>/` (`plan.md` analysis cards, `review.md` review
 conclusions, `results.md` outcome logs; read via `w1mer list` / `show`,
 graph in `.w1mer/doc_graph.json`), created by `w1mer new plan|review|results
---parent <task>`. The old `detail/` series directory is retired by
-`w1mer relocate`. Holds everything too volatile for the stable layer:
+--parent <task>`. The old series directories are retired by `w1mer relocate`
+(domain logs and ownerless docs land in `.w1mer/docs/`). Holds everything too
+volatile for the stable layer:
 recent changes, field-level deep dives, concerns/known debt.
 
 - Never inserted into the stable prefix — read on demand via the CLI.

@@ -20,11 +20,11 @@ Prebuilt binaries are attached to every `v*` tag
 curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
 
 # or grab a specific asset by hand
-curl -fsSL https://github.com/pjh456/W1MER/releases/download/v0.3.0/w1mer-v0.3.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
-sudo install -m755 w1mer-v0.3.0-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
+curl -fsSL https://github.com/pjh456/W1MER/releases/download/v0.5.0/w1mer-v0.5.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+sudo install -m755 w1mer-v0.5.0-x86_64-unknown-linux-gnu/w1mer /usr/local/bin/
 ```
 
-Windows: download `w1mer-v0.3.0-x86_64-pc-windows-msvc.zip` and put
+Windows: download `w1mer-v0.5.0-x86_64-pc-windows-msvc.zip` and put
 `w1mer.exe` on `PATH` (the shell installer is POSIX-only).
 
 Or build from source:
@@ -39,7 +39,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 ## Commands
 
 ```
-init | install | doctor | build | orphans | staleness | sync | archive | artifact-init | mcp | lint
+init | install | doctor | build | orphans | staleness | sync | delta | archive | artifact-init | mcp | lint
 new | adopt | set | list | defer | re-rank | retitle | relocate
 batch-start | batch-end | ensure | role-join | status | next | brief
 show | commits | snapshot | cargo | gate | require
@@ -100,7 +100,7 @@ tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
 ### Optional schema keys
 
 ```yaml
-min_cli: "0.3.0"            # doctor errors on an older binary
+min_cli: "0.5.0"            # doctor errors on an older binary
 gates:
   batch_start: ["bash scripts/check_docs.sh"]
   batch_end:
@@ -148,8 +148,8 @@ before the artifact copy, `batch_end` runs after the gates pass. Commands go
 through `sh -c` in the project root; `w1mer doctor` lists the configured
 hooks as an informational item.
 
-Per-type `recursive: true` scans subdirectories (e.g. a legacy
-`detail/explore/` tree); `open_states` / `closed_states` override which task
+Per-type `recursive: true` scans subdirectories (e.g. a legacy nested
+series tree); `open_states` / `closed_states` override which task
 states the scheduler and `archive` treat as open/closed. Project doc skeletons
 override the built-ins via `.w1mer/templates/<type>.md`.
 

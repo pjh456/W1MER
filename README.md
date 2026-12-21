@@ -43,15 +43,17 @@ w1mer init                      # scaffold .w1mer/
 w1mer next                      # reviewer / implementer / explorer for the next batch
 w1mer batch-start 05            # record the boundary, gate completeness, refuse a dirty tree
 w1mer show 05 --files           # committed diff summary (lockfiles hidden)
+w1mer roadmap export            # regenerate ROADMAP.md from the .w1mer/tasks/ tree
+w1mer lint                      # check task-side docs against their role templates
 w1mer doctor                    # archive / install / roadmap health
-w1mer archive                   # move closed trees out of the hot files
-w1mer require --min 0.3.0       # fail on a stale binary
+w1mer archive                   # move closed task trees into tasks_archive/
+w1mer require --min 0.5.0       # fail on a stale binary
 ```
 
 The skill text itself still installs into your harness's skill directory —
 e.g. `npx skills add pjh456/w1mer -a opencode -g`, or copy `w1mer/` to
 `~/.agents/skills/w1mer/`. The CLI and the skill are versioned together: run
-`w1mer require --min 0.3.0` (the version this skill targets) at session start.
+`w1mer require --min 0.5.0` (the version this skill targets) at session start.
 
 The full surface and the optional schema keys (`gates`, `show_exclude`,
 `frozen_sections`, `min_cli`) are in [`cli/README.md`](cli/README.md). The
@@ -169,23 +171,26 @@ For example: when the Reviewer finds follow-up problems, it appends `05.1`,
 
 Ordering is pre-order traversal (parent first, children right behind).
 
-### Standardized series-document handling
+### A task tree with documents beside their tasks
 
-*Instead of having AI read one ever-growing document, split it into "one
-index + many detailed documents"*
+*Instead of having AI read one ever-growing document, the task tree is the
+fact source and each task carries its own plan, review and results documents.*
 
-I generalized this pattern from real development, so I believe it applies to
-any series of documents — performance results, review reports, implementation
-outcomes, bug root causes, and more.
+Since 0.5.0 `.w1mer/tasks/` is the task fact source: one directory per task
+id, every level holding `task.toml` (`05.1` lives at `tasks/05/1/task.toml`).
+`ROADMAP.md` and `ROADMAP_ARCHIVE.md` are read-only export views regenerated
+by `w1mer roadmap export`; their table format is parsed only by the one-time
+`w1mer roadmap migrate`. Task-side documents (`plan.md`, `review.md`,
+`results.md`) live beside `task.toml` in the task directory, created through
+`w1mer new plan|review|results --parent <task>` and checked against their
+role templates by `w1mer lint`.
 
-W1MER ships a reusable way to operate on such document series, wrapping the
-create/read/update/delete of this complex yet efficient pattern into a
-lightweight CLI — from creating a series, adding new entries, to rebuilding
-the index.
-
-Agents no longer need to read how to maintain this machinery one by one; they
-participate directly through the CLI, staying crash-free and highly available
-over the long run.
+The older series directories are retired: `w1mer relocate --plan` and
+`--apply` move them into the task tree (domain logs and ownerless docs land
+in `.w1mer/docs/`), and `w1mer retitle` migrates legacy documents to the
+pure-id frontmatter contract. The same archive is exposed to sub-agents as
+seven tools through the `w1mer mcp` stdio server, so agents operate through
+the CLI or MCP instead of hand-editing generated files.
 
 Tasks themselves are divided into four states:
 

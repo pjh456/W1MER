@@ -65,8 +65,8 @@ broad rules come first and exceptions last).
 
 Every role, before anything else, works with the task id the orchestrator
 gives it through the w1mer MCP server (tools `brief`/`task`/`batch`/`docs`/
-`snapshot`/`commits`; the shell CLI is the fallback and stays the only way
-to run `w1mer cargo`, `w1mer delta` and git):
+`graph`/`snapshot`/`commits`; the shell CLI is the fallback and stays the
+only way to run `w1mer cargo`, `w1mer delta` and git):
 
 1. MCP tool `batch`, action `ensure` (plus `type=sub` for a repair round) —
    make the task current (idempotent; does `batch-start` on the
@@ -125,9 +125,9 @@ the completeness gate.
   next implementer can start writing immediately (investigation lead time).
 - Output: plan doc with approach, risk list, change surface, expected value and
   verification plan — created with the MCP tool `docs` (action `new`,
-  `type=detail`, `parent=<task>`, `title="..."`; the CLI assigns the id and
-  canonical filename) and written directly to the archive. The orchestrator
-  receives only a short confirmation, not the body.
+  `type=plan`, `parent=<task>`; it lands as `tasks/<task>/plan.md`, with
+  numbered slots for further copies) and written directly to the archive. The
+  orchestrator receives only a short confirmation, not the body.
 
 ## Fixer
 

@@ -33,15 +33,17 @@ w1mer init                      # 初始化 .w1mer/
 w1mer next                      # 给出下一批的 reviewer / implementer / explorer
 w1mer batch-start 05            # 记录批次边界、校验角色完整性、拒绝脏工作树
 w1mer show 05 --files           # 已提交改动摘要（默认隐藏 lockfile 等噪音）
+w1mer roadmap export            # 从 .w1mer/tasks/ 任务树重新生成 ROADMAP.md
+w1mer lint                      # 按角色模板检查任务侧文档
 w1mer doctor                    # 档案 / 安装 / 路线图健康检查
-w1mer archive                   # 把已关闭条目搬出热文件
-w1mer require --min 0.3.0       # 拦住过期二进制
+w1mer archive                   # 把已关闭任务树搬进 tasks_archive/
+w1mer require --min 0.5.0       # 拦住过期二进制
 ```
 
 skill 文本本身仍要装进宿主的 skill 目录——例如
 `npx skills add pjh456/w1mer -a opencode -g`，或把 `w1mer/` 复制到
 `~/.agents/skills/w1mer/`。CLI 与 skill 一起发版：会话开始时跑
-`w1mer require --min 0.3.0`（本 skill 对应的版本）。
+`w1mer require --min 0.5.0`（本 skill 对应的版本）。
 
 完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
 `min_cli`）见 [`cli/README.md`](../cli/README.md)。原
@@ -123,15 +125,13 @@ Explorer（探索者）：调查下一任务（只读，写方案）
 
 排序为前序遍历（父在前子紧跟）。
 
-### 规范化的系列文档处理模式
+### 任务树与任务旁的文档
 
-*与其让 AI 读不断追加的单一文档，不如以“单索引+多详细文档”方式分离*
+*与其让 AI 读不断追加的单一文档，不如以任务树作为事实源，让每个任务携带自己的方案、审查与结果文档。*
 
-这套模式是我在开发中归纳出来的，因此我认为对于任意的系列文档都可以用上，包括但不限于性能表现、审查报告、实现结果、Bug 根因等。
+从 0.5.0 起，`.w1mer/tasks/` 是任务事实源：每个任务一个目录，每一层都放一个 `task.toml`（`05.1` 位于 `tasks/05/1/task.toml`）。`ROADMAP.md` 与 `ROADMAP_ARCHIVE.md` 是只读导出视图，由 `w1mer roadmap export` 重新生成；它们的表格格式只由一次性的 `w1mer roadmap migrate` 解析。任务侧文档（`plan.md`、`review.md`、`results.md`）与 `task.toml` 放在同一任务目录内，用 `w1mer new plan|review|results --parent <task>` 创建骨架，并由 `w1mer lint` 按角色模板检查。
 
-W1MER 提供了一套可复用的系列文档操作方式，把这种复杂但高效的模式的增查删改封装起来，从创建系列文档、新增新内容，到重建索引，都变成了一个轻量的 CLI 工具。
-
-每个 Agent 不再需要一个个去读怎么维护这套架构，而是通过 CLI 工具直接参与其中，做到长期不崩溃、持续高可用。
+旧的系列目录已经退役：`w1mer relocate --plan` 与 `--apply` 把它们搬进任务树（领域日志与无归属文档落到 `.w1mer/docs/`），`w1mer retitle` 则把旧文档迁移到纯编号文件名加六字段 frontmatter 的契约。同一套档案还通过 `w1mer mcp` 标准输入输出服务器暴露为七个工具，因此 Agent 通过 CLI 或 MCP 操作，而不是手改生成文件。
 
 任务本身被划分为 `todo`, `done`, `reviewed`, `issue` 四类：
 

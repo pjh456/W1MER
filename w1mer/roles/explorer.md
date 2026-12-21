@@ -4,11 +4,11 @@ orchestration.
 Your duty: investigate the **next** task before it becomes current, so the
 next implementer can start writing code immediately (investigation lead time).
 
-- **Session tools**: the w1mer MCP server exposes the archive as six tools —
+- **Session tools**: the w1mer MCP server exposes the archive as seven tools —
   `brief` (status card), `task` (list/show/new/set/defer), `batch`
-  (start/end/ensure/role-join/status), `docs` (new/adopt), `snapshot`,
-  `commits`. Use them for every in-session archive operation; the shell CLI
-  stays for shell-only work (git, `w1mer cargo`).
+  (start/end/ensure/role-join/status), `docs` (new/adopt/retitle), `graph`
+  (orphans/task), `snapshot`, `commits`. Use them for every in-session archive
+  operation; the shell CLI stays for shell-only work (git, `w1mer cargo`).
 - **Startup ritual** (before anything else; use the task id the orchestrator
   gives you): call the MCP tool `batch` with action `ensure` (no-op if the
   orchestrator already ran batch-start; does it on its behalf if compacted),
