@@ -521,8 +521,8 @@ mod tests {
 
     /// Four batch boundaries in the nested repo (all today, all after 2020).
     fn four_batches(cwd: &Path) {
-        // The batch tasks need ROADMAP rows: a frontmatter `task` that names
-        // no row is a ghost and counts as closed.
+        // The batch tasks need task files: a frontmatter `task` that names
+        // no file is a ghost and counts as closed.
         for id in ["01", "02", "03", "04"] {
             crate::cmd::roadmap_cmds::run_set_task(
                 cwd,

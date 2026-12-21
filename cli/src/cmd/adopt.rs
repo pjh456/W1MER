@@ -98,20 +98,21 @@ pub(crate) fn id_from_name(tdef: &TypeDef, domain: Option<&str>, stem: &str) -> 
     None
 }
 
-/// The id of the ROADMAP row whose `Doc` cell resolves to one of `paths`.
-/// `ROADMAP_ARCHIVE.md` is not scanned: archived rows are not edge sources.
+/// The id of the task whose `doc` field resolves to one of `paths`.
+/// `tasks_archive/` is not scanned: archived tasks are not edge sources.
 pub(crate) fn infer_task(cwd: &Path, schema: &Schema, paths: &[&Path]) -> Option<String> {
-    let text =
-        std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md")).unwrap_or_default();
     let hits: Vec<PathBuf> = paths.iter().filter_map(|p| p.canonicalize().ok()).collect();
-    crate::roadmap::all_rows(&text).into_iter().find_map(|row| {
-        let token = row.doc().split_whitespace().next()?;
-        let resolved = super::series::doc_token_candidates(cwd, schema, token)
-            .into_iter()
-            .filter_map(|c| c.canonicalize().ok())
-            .any(|c| hits.contains(&c));
-        resolved.then_some(row.id.clone())
-    })
+    crate::tasks::load_all(cwd)
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|t| {
+            let token = t.doc.split_whitespace().next()?;
+            let resolved = super::series::doc_token_candidates(cwd, schema, token)
+                .into_iter()
+                .filter_map(|c| c.canonicalize().ok())
+                .any(|c| hits.contains(&c));
+            resolved.then_some(t.id)
+        })
 }
 
 /// The canonical destination path for an id under a type's directory.
@@ -186,13 +187,12 @@ fn rel_display(cwd: &Path, path: &Path) -> String {
         .to_string()
 }
 
-/// Doc references from ROADMAP rows (first token of the Doc cell).
+/// Doc references from the live task tree (first token of the `doc` field).
 fn referenced_docs(cwd: &Path) -> Vec<String> {
-    let text =
-        std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md")).unwrap_or_default();
-    crate::roadmap::all_rows(&text)
+    crate::tasks::load_all(cwd)
+        .unwrap_or_default()
         .into_iter()
-        .map(|r| r.doc().trim().to_string())
+        .map(|t| t.doc.trim().to_string())
         .filter(|d| !d.is_empty() && d != "—" && d != "-")
         .filter_map(|d| d.split_whitespace().next().map(str::to_string))
         .collect()

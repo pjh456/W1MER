@@ -6,7 +6,8 @@ use std::path::Path;
 use super::series::{body_for, collect_files, next_id, valid_state};
 use crate::frontmatter;
 use crate::schema::Schema;
-use crate::util::{slugify, write_atomic, PLANNING_DIR};
+use crate::tasks;
+use crate::util::{slugify, PLANNING_DIR};
 use crate::wstore;
 
 /// Title budget: one conclusion-style line; the details belong in the doc.
@@ -115,23 +116,15 @@ fn new_message(kind: &str, nid: &str, parent: Option<&str>) -> String {
     }
 }
 
-/// Point a task's empty `Doc` cell at the detail card just created for it.
+/// Point a task's empty `doc` field at the detail card just created for it.
 ///
 /// The explorer runs `new detail --parent <task>` but often forgets the second
 /// `set task --doc` call, leaving a readiness-backlog warning in `doctor`.
 fn link_parent_doc(cwd: &Path, task: &str, path: &Path) -> Result<()> {
-    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-    if !road.exists() {
-        return Ok(());
-    }
-    let text = std::fs::read_to_string(&road)?;
-    let Some(row) = crate::roadmap::all_rows(&text)
-        .into_iter()
-        .find(|r| r.id == task)
-    else {
+    let Some(mut t) = tasks::load_one(cwd, task)? else {
         return Ok(());
     };
-    let current = row.doc().trim();
+    let current = t.doc.trim();
     if !current.is_empty() && current != "—" && current != "-" {
         return Ok(());
     }
@@ -140,52 +133,48 @@ fn link_parent_doc(cwd: &Path, task: &str, path: &Path) -> Result<()> {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/");
-    let text = crate::roadmap::set_row(&text, task, None, None, None, Some(&rel))?;
-    write_atomic(&road, &text)?;
-    println!("linked task {task} Doc -> {rel}");
+    t.doc = rel.clone();
+    tasks::save(cwd, &t)?;
+    println!("linked task {task} doc -> {rel}");
     Ok(())
 }
 
 fn new_task(cwd: &Path, schema: &Schema, args: &NewArgs<'_>) -> Result<()> {
-    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-    if !road.exists() {
-        bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
-    }
     let _guard = crate::state::lock(cwd)?;
-    let text = std::fs::read_to_string(&road)?;
-    // Archived ids still occupy numbers: never reissue one.
-    let mut ids_text = text.clone();
-    ids_text.push('\n');
-    ids_text.push_str(&crate::cmd::archive_cmd::archived_ids_text(cwd));
-    let nid = crate::roadmap::next_task_id(&ids_text, args.parent);
-    if crate::roadmap::task_ids(&text).contains(&nid) {
+    // Archived ids and the legacy table files still occupy numbers: never
+    // reissue one.
+    let ids = tasks::known_ids(cwd);
+    let nid = tasks::next_task_id(&ids, args.parent);
+    if ids.contains(&nid) {
         bail!("task {nid} already exists");
     }
     let section = args
         .section
         .map(str::to_string)
         .or_else(|| {
-            // A child row belongs in its parent's section, so walk the parent
+            // A child belongs in its parent's section, so walk the parent
             // and its ancestor prefixes until one resolves.
             let mut id = args.parent?;
             loop {
-                if let Some(s) = crate::roadmap::row_section(&text, id) {
-                    return Some(s);
+                if let Ok(Some(t)) = tasks::load_one(cwd, id) {
+                    if !t.section.is_empty() {
+                        return Some(t.section);
+                    }
                 }
                 let (ancestor, _) = id.rsplit_once('.')?;
                 id = ancestor;
             }
         })
         .or_else(|| schema.default_str("new", "section"))
-        .or_else(|| crate::roadmap::first_section(&text))
+        .or_else(|| tasks::section_order(cwd).into_iter().next())
         .unwrap_or_else(|| "perf".to_string());
     let title = args
         .title
         .map(str::to_string)
         .unwrap_or_else(|| format!("task {nid}"));
     let doc = args.doc.unwrap_or("—");
-    let text = crate::roadmap::insert_row(&text, &nid, &title, doc, &section)?;
-    write_atomic(&road, &text)?;
+    let task = tasks::Task::new(&nid, &section, &title, doc);
+    tasks::save(cwd, &task)?;
     println!("added task {nid}: {title}  [{section}]");
     wstore::commit(cwd, &new_message("task", &nid, args.parent));
     Ok(())

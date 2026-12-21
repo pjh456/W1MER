@@ -1,17 +1,18 @@
 //! `w1mer archive`: keep the working set small.
 //!
-//! `ROADMAP.md` and `STATE.json` otherwise grow without bound (OxideJS reached
-//! 415 KB / 197 KB), and every `list`, `re-rank` or `status` call pays for it.
-//! Closed parent trees move to `ROADMAP_ARCHIVE.md`; old ledger entries move to
-//! `STATE_ARCHIVE.json`. Ids are never reused, so the next-id scan reads the
-//! archive too.
+//! The task tree and the batch ledger otherwise grow without bound (OxideJS
+//! reached 415 KB / 197 KB), and every `list` or `status` call pays for it.
+//! Closed task subtrees move from `tasks/` to `tasks_archive/` as whole
+//! directories; old ledger entries move to `STATE_ARCHIVE.json`. Ids are
+//! never reused, so the next-id scan reads both trees.
 
 use anyhow::{bail, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::schema::Schema;
 use crate::state;
+use crate::tasks::{self, Task};
 use crate::util::{now_iso, write_atomic, PLANNING_DIR};
 use crate::wstore;
 
@@ -21,7 +22,7 @@ pub struct ArchiveArgs {
 }
 
 pub fn archive_path(cwd: &Path) -> std::path::PathBuf {
-    cwd.join(PLANNING_DIR).join("ROADMAP_ARCHIVE.md")
+    tasks::archive_dir(cwd)
 }
 
 pub fn state_archive_path(cwd: &Path) -> std::path::PathBuf {
@@ -29,72 +30,56 @@ pub fn state_archive_path(cwd: &Path) -> std::path::PathBuf {
 }
 
 pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
-    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-    if !road.exists() {
-        bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
-    }
     // Hold the lock across the whole read-modify-write: a concurrent
-    // `new task` / `set task` must not be overwritten by the archive rewrite.
+    // `new task` / `set task` must not be overwritten by the archive moves.
     let _guard = state::lock(cwd)?;
-    // Normalize here too: the rewrite below is line-oriented, and Windows
-    // roadmaps otherwise leave stray `\r` in the kept text.
-    let text = std::fs::read_to_string(&road)?.replace("\r\n", "\n");
-    let rows = crate::roadmap::all_rows(&text);
-    let task = schema.types.get("task");
-    let open_states = task.map(|t| t.open_states.as_slice()).unwrap_or(&[]);
-    let open: BTreeSet<String> = rows
+    let task_def = schema.types.get("task");
+    let is_open = |t: &Task| {
+        task_def
+            .map(|d| d.is_open_state(&t.state))
+            .unwrap_or(matches!(t.state.as_str(), "todo" | "issue"))
+    };
+    let is_closed = |t: &Task| {
+        task_def
+            .map(|d| d.is_closed_state(&t.state))
+            .unwrap_or(matches!(t.state.as_str(), "done" | "reviewed"))
+    };
+
+    let all = tasks::load_all(cwd)?;
+    let open: BTreeSet<String> = all
         .iter()
-        .filter(|r| r.is_open_in(open_states))
-        .map(|r| r.id.clone())
+        .filter(|t| is_open(t))
+        .map(|t| t.id.clone())
         .collect();
 
-    let archivable: BTreeSet<String> = rows
+    // A closed task is archivable when no descendant is still open.
+    let archivable: BTreeSet<String> = all
         .iter()
-        .filter(|r| match task {
-            Some(t) => t.is_closed_state(r.status()),
-            None => matches!(r.status(), "done" | "reviewed"),
-        })
-        .filter(|r| {
-            let prefix = format!("{}.", r.id);
+        .filter(|t| is_closed(t))
+        .filter(|t| {
+            let prefix = format!("{}.", t.id);
             !open.iter().any(|id| id.starts_with(&prefix))
         })
-        .map(|r| r.id.clone())
+        .map(|t| t.id.clone())
         .collect();
 
-    // Split rows out of the roadmap, grouped by their section marker.
-    let mut buckets: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut kept: Vec<String> = Vec::new();
-    let mut section = String::new();
-    for line in text.split('\n') {
-        if let Some(name) = crate::roadmap::section_marker(line) {
-            section = name.to_string();
-        }
-        if let Some((id, _, _)) = crate::roadmap::parse_row(line) {
-            if archivable.contains(&id) {
-                buckets
-                    .entry(section.clone())
-                    .or_default()
-                    .push(line.to_string());
-                continue;
-            }
-        }
-        kept.push(line.to_string());
-    }
-    let mut new_road = kept.join("\n");
-    if !new_road.ends_with('\n') {
-        new_road.push('\n');
-    }
+    // Move whole subtrees: the roots are the archivable tasks without an
+    // archivable ancestor, so a closed tree lands in the archive as one
+    // directory (an earlier archived child below it merges in).
+    let roots: Vec<String> = archivable
+        .iter()
+        .filter(|id| {
+            !archivable
+                .iter()
+                .any(|a| a.as_str() != id.as_str() && id.starts_with(&format!("{a}.")))
+        })
+        .cloned()
+        .collect();
 
-    let mut archive_text = std::fs::read_to_string(archive_path(cwd)).unwrap_or_else(|_| {
-        "# Roadmap archive\n\n> Closed task trees moved out of `ROADMAP.md`.\n\
-         > Read-only: follow-ups get new ids, archived rows are never re-opened.\n"
-            .to_string()
-    });
-    for (section, rows) in &buckets {
-        archive_text = append_rows(&archive_text, section, rows);
-    }
-
-    let archived_rows: usize = buckets.values().map(|v| v.len()).sum();
+    let archived_tasks: usize = roots
+        .iter()
+        .map(|id| count_tree(cwd, id))
+        .sum::<Result<usize>>()?;
 
     // Ledger: keep the most recently ended N closed entries in STATE.json.
     let mut st = state::load(cwd)?;
@@ -113,7 +98,8 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
 
     if args.dry_run {
         println!(
-            "would archive {archived_rows} roadmap row(s) into {} and {} ledger entr{} into {}",
+            "would archive {} task tree(s) ({archived_tasks} task file(s)) into {} and {} ledger entr{} into {}",
+            roots.len(),
             archive_path(cwd).display(),
             to_archive.len(),
             if to_archive.len() == 1 { "y" } else { "ies" },
@@ -122,9 +108,10 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
         return Ok(());
     }
 
-    if archived_rows > 0 {
-        write_atomic(&road, &new_road)?;
-        write_atomic(&archive_path(cwd), &archive_text)?;
+    for id in &roots {
+        let src = tasks::tree_under(&tasks::dir(cwd), id);
+        let dst = tasks::tree_under(&tasks::archive_dir(cwd), id);
+        tasks::move_tree(&src, &dst)?;
     }
 
     if !to_archive.is_empty() {
@@ -133,13 +120,13 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_else(|| serde_json::json!({"version": 1, "tasks": {}}));
-        let tasks = archived
+        let tasks_map = archived
             .get_mut("tasks")
             .and_then(|v| v.as_object_mut())
             .expect("archive shape");
         for id in &to_archive {
             if let Some(entry) = st.tasks.remove(id) {
-                tasks.insert(id.clone(), serde_json::to_value(&entry)?);
+                tasks_map.insert(id.clone(), serde_json::to_value(&entry)?);
             }
         }
         archived["updated"] = serde_json::Value::String(now_iso());
@@ -147,69 +134,165 @@ pub fn run(cwd: &Path, schema: &Schema, args: &ArchiveArgs) -> Result<()> {
         state::save_locked(cwd, &mut st)?;
     }
 
-    let mut change = format!("{archived_rows} closed rows");
+    let mut change = format!("{} closed task tree(s)", roots.len());
     if !to_archive.is_empty() {
         change.push_str(&format!(", {} ledger entries", to_archive.len()));
     }
     wstore::commit(cwd, &format!("archive: {change}"));
 
     println!(
-        "archived {archived_rows} roadmap row(s); moved {} ledger entr{}",
+        "archived {} task tree(s) ({archived_tasks} task file(s)); moved {} ledger entr{}",
+        roots.len(),
         to_archive.len(),
         if to_archive.len() == 1 { "y" } else { "ies" }
     );
     Ok(())
 }
 
-/// Insert rows into an existing section table, or append a new section block.
-fn append_rows(text: &str, section: &str, rows: &[String]) -> String {
-    let heading = format!("## {section}");
-    if let Some(start) = text.find(&heading) {
-        let after = start + heading.len();
-        let end = text[after..]
-            .find("\n## ")
-            .map(|i| after + i)
-            .unwrap_or(text.len());
-        let region = text[after..end].trim_end_matches('\n');
-        let mut out = String::new();
-        out.push_str(&text[..after]);
-        out.push_str(region);
-        out.push('\n');
-        for r in rows {
-            out.push_str(r);
-            out.push('\n');
+/// The number of `task.toml` files under one task tree (the root included).
+fn count_tree(cwd: &Path, id: &str) -> Result<usize> {
+    let root = tasks::tree_under(&tasks::dir(cwd), id);
+    if !root.is_dir() {
+        bail!("task tree missing: {}", root.display());
+    }
+    let mut n = 0usize;
+    let mut stack = vec![root];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d)? {
+            let p = entry?.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.file_name().and_then(|f| f.to_str()) == Some(tasks::TASK_FILE) {
+                n += 1;
+            }
         }
-        out.push_str(&text[end..]);
-        return out;
     }
-    let mut out = text.trim_end().to_string();
-    out.push_str(&format!(
-        "\n\n## {section}\n\n| # | Task | Doc | Status | Defer | Effect |\n\
-         |---|------|-----|--------|-------|--------|\n"
-    ));
-    for r in rows {
-        out.push_str(r);
-        out.push('\n');
-    }
-    out
-}
-
-/// All ids known to the archive, for next-id computation after archiving.
-pub fn archived_ids_text(cwd: &Path) -> String {
-    std::fs::read_to_string(archive_path(cwd)).unwrap_or_default()
+    Ok(n)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::roadmap_cmds::{run_set_task, SetTaskArgs};
+    use crate::schema::Schema;
+
+    fn register(cwd: &Path, id: &str, state: Option<&str>) {
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id,
+                state,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("任务"),
+                doc: None,
+                auto_close: true,
+            },
+        )
+        .unwrap();
+    }
 
     #[test]
-    fn append_creates_then_reuses_section() {
-        let t = "# Archive\n";
-        let t = append_rows(t, "perf", &["| 01 | a | — | done | 0 | |".into()]);
-        assert!(t.contains("## perf"));
-        let t = append_rows(&t, "perf", &["| 02 | b | — | done | 0 | |".into()]);
-        assert_eq!(t.matches("## perf").count(), 1);
-        assert!(t.contains("| 02 | b |"));
+    fn archive_moves_the_whole_closed_subtree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        crate::cmd::init::run(cwd).unwrap();
+        // 204 closed with two closed children; 300 stays open.
+        register(cwd, "204", Some("done"));
+        register(cwd, "204.1", Some("done"));
+        register(cwd, "204.2", Some("reviewed"));
+        register(cwd, "300", None);
+
+        run(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &ArchiveArgs {
+                keep_recent: 20,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+
+        // The whole 204 tree moved; 300 stayed.
+        assert!(!cwd.join(".w1mer/tasks/204").exists());
+        assert!(cwd.join(".w1mer/tasks/300/task.toml").is_file());
+        assert!(cwd.join(".w1mer/tasks_archive/204/task.toml").is_file());
+        assert!(cwd.join(".w1mer/tasks_archive/204/1/task.toml").is_file());
+        assert!(cwd.join(".w1mer/tasks_archive/204/2/task.toml").is_file());
+        // The archived task still resolves (list --id / show fall back).
+        let t = tasks::load_one(cwd, "204.1").unwrap().unwrap();
+        assert_eq!(t.state, "done");
+    }
+
+    #[test]
+    fn archive_later_merges_into_an_existing_archived_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        crate::cmd::init::run(cwd).unwrap();
+        // The child closes while the parent stays open (no auto-close here:
+        // it would collapse the parent too early).
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "400",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("父"),
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "400.1",
+                state: Some("done"),
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("子"),
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+
+        let args = ArchiveArgs {
+            keep_recent: 20,
+            dry_run: false,
+        };
+        // First run: only the closed child moves; the parent stays.
+        run(cwd, &Schema::load(cwd).unwrap(), &args).unwrap();
+        assert!(cwd.join(".w1mer/tasks_archive/400/1/task.toml").is_file());
+        assert!(cwd.join(".w1mer/tasks/400/task.toml").is_file());
+
+        // The parent closes; its tree merges onto the archived child.
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "400",
+                state: Some("done"),
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+        run(cwd, &Schema::load(cwd).unwrap(), &args).unwrap();
+
+        assert!(cwd.join(".w1mer/tasks_archive/400/task.toml").is_file());
+        assert!(cwd.join(".w1mer/tasks_archive/400/1/task.toml").is_file());
+        assert!(!cwd.join(".w1mer/tasks/400").exists());
     }
 }

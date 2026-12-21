@@ -82,15 +82,15 @@ fn tools() -> Value {
                             startup: current batch state, open-task counts per \
                             section, the 10 oldest open tasks, and the CI push \
                             counter when present. Self-contained; replaces \
-                            reading ROADMAP + HANDOFF + STATE together.",
+                            reading the task tree + HANDOFF + STATE together.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
         },
         {
             "name": "task",
-            "description": "ROADMAP task rows. Actions: list (short default \
+            "description": "Task tree (.w1mer/tasks/). Actions: list (short default \
                             format: id, state, 60-char title), show (committed \
                             diff base..end, changed files, or a file at base/end), \
-                            new (create a row), set (state/effect/section/doc), \
+                            new (create a task), set (state/effect/section/doc), \
                             defer (record a skip).",
             "inputSchema": {
                 "type": "object",
@@ -155,7 +155,7 @@ fn tools() -> Value {
                     "state": {"type": "string", "description": "new/adopt: initial/frontmatter state."},
                     "all": {"type": "boolean", "description": "adopt: every unindexed *.md under path."},
                     "dry_run": {"type": "boolean", "description": "adopt: preview only."},
-                    "include_referenced": {"type": "boolean", "description": "adopt: also move ROADMAP-referenced files."},
+                    "include_referenced": {"type": "boolean", "description": "adopt: also move task-referenced files."},
                     "no_build": {"type": "boolean", "description": "adopt: skip the doc graph rebuild."},
                     "apply": {"type": "boolean", "description": "retitle: migrate instead of check."},
                 },

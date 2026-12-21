@@ -1,6 +1,6 @@
 //! `brief`: a self-contained status card for sub-agent startup.
 //!
-//! Replaces reading ROADMAP.md + HANDOFF.md + STATE.json together: the
+//! Replaces reading the task tree + HANDOFF.md + STATE.json together: the
 //! current batch state, open-task counts per section, the oldest open tasks,
 //! and the CI push counter when the project keeps one. The whole card is
 //! hard-capped at 200 lines so it fits any sub-agent context budget.
@@ -8,7 +8,6 @@
 use anyhow::Result;
 use std::path::Path;
 
-use crate::roadmap::TaskRow;
 use crate::schema::Schema;
 use crate::state;
 use crate::util::{truncate_chars, PLANNING_DIR};
@@ -71,24 +70,30 @@ fn batch_section(cwd: &Path, lines: &mut Vec<String>) -> Result<()> {
 /// Open-task counts per section plus the oldest open tasks (id order).
 fn open_section(cwd: &Path, schema: &Schema, lines: &mut Vec<String>) {
     lines.push("## open tasks by section".into());
-    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-    let Ok(text) = std::fs::read_to_string(&road) else {
-        lines.push("(no ROADMAP.md)".into());
-        return;
-    };
     let open_states = schema
         .types
         .get("task")
         .map(|t| t.open_states.as_slice())
         .unwrap_or(&[]);
-    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections, open_states);
-    let open: Vec<&TaskRow> = rows.iter().filter(|r| r.is_open_in(open_states)).collect();
+    let Ok(all) = crate::tasks::load_all(cwd) else {
+        lines.push("(no tasks/)".into());
+        return;
+    };
+    let rows = crate::tasks::ordered(
+        all,
+        false,
+        &schema.frozen_sections,
+        open_states,
+        &crate::tasks::section_order(cwd),
+    );
+    let open: Vec<&crate::tasks::Task> =
+        rows.iter().filter(|t| t.is_open_in(open_states)).collect();
 
     let mut sections: Vec<(String, usize)> = Vec::new();
-    for r in &open {
-        match sections.iter_mut().find(|(s, _)| *s == r.section) {
+    for t in &open {
+        match sections.iter_mut().find(|(s, _)| *s == t.section) {
             Some((_, n)) => *n += 1,
-            None => sections.push((r.section.clone(), 1)),
+            None => sections.push((t.section.clone(), 1)),
         }
     }
     for (name, n) in &sections {
@@ -97,14 +102,14 @@ fn open_section(cwd: &Path, schema: &Schema, lines: &mut Vec<String>) {
     lines.push(format!("total: {}", open.len()));
 
     lines.push("## oldest open tasks".into());
-    let mut by_id: Vec<&&TaskRow> = open.iter().collect();
-    by_id.sort_by_key(|r| crate::roadmap::id_key(&r.id));
-    for r in by_id.into_iter().take(OLDEST) {
+    let mut by_id: Vec<&&crate::tasks::Task> = open.iter().collect();
+    by_id.sort_by_key(|t| crate::roadmap::id_key(&t.id));
+    for t in by_id.into_iter().take(OLDEST) {
         lines.push(format!(
             "  {:<8} {:<10} {}",
-            r.id,
-            r.status(),
-            truncate_chars(r.title(), TITLE_CHARS)
+            t.id,
+            t.state,
+            truncate_chars(&t.title, TITLE_CHARS)
         ));
     }
 }

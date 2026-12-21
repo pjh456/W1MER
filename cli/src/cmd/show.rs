@@ -174,8 +174,8 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
 /// Three-line summary of a batch: task + title, state + first Effect
 /// sentence, and the `base..end` commit count.
 ///
-/// Title/state/effect come from the ROADMAP row (archive included); a task
-/// without a row still reports its ledger facts.
+/// Title/state/effect come from the task tree (archive included); a task
+/// without a file still reports its ledger facts.
 fn print_brief(
     cwd: &Path,
     git: &Git<'_>,
@@ -186,13 +186,13 @@ fn print_brief(
     let row = crate::cmd::list::task_row(cwd, args.task);
     let title = row
         .as_ref()
-        .map(|r| r.title().to_string())
+        .map(|t| t.title.clone())
         .unwrap_or_else(|| "—".to_string());
     let state = row
         .as_ref()
-        .map(|r| r.status().to_string())
+        .map(|t| t.state.clone())
         .unwrap_or_else(|| "—".to_string());
-    let effect = row.map(|r| r.cells[4].clone()).unwrap_or_default();
+    let effect = row.map(|t| t.effect.clone()).unwrap_or_default();
     let commits = match end {
         Some(e) => git.log_oneline(base, e)?.lines().count(),
         None => 0,

@@ -1,7 +1,8 @@
 //! `w1mer doctor`: read-only archive/install health check.
 //!
-//! Errors are structural (corrupt schema/STATE, duplicate or broken rows);
-//! warnings are drift (legacy docs, stale agent copies, zombie ledger entries).
+//! Errors are structural (corrupt schema/STATE, duplicate or unparseable
+//! task files); warnings are drift (legacy docs, stale agent copies, zombie
+//! ledger entries).
 
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -11,7 +12,8 @@ use crate::assets;
 use crate::cmd::series::{doc_cell_status, review_doc_for, walk};
 use crate::frontmatter;
 use crate::schema::Schema;
-use crate::util::{write_atomic, PLANNING_DIR};
+use crate::tasks;
+use crate::util::PLANNING_DIR;
 use crate::wstore;
 
 struct Report {
@@ -28,48 +30,48 @@ impl Report {
     }
 }
 
-/// Repair both parent/child state contradictions until the roadmap is
-/// consistent again. Returns the rewritten text and how many rows changed.
-fn fix_parent_contradictions(
-    text: &str,
-    zh: bool,
-    open_states: &[String],
-) -> Result<(String, usize)> {
-    let mut text = text.to_string();
+/// Repair both parent/child state contradictions until the task tree is
+/// consistent again. Returns how many task files changed.
+fn fix_parent_contradictions(cwd: &Path, zh: bool, open_states: &[String]) -> Result<usize> {
+    let all = tasks::load_all(cwd)?;
+    let max_passes = all.len().saturating_mul(2) + 4;
     let mut fixed = 0usize;
-    // Each pass changes at least one row and there are finitely many rows.
-    let max_passes = crate::roadmap::all_rows(&text).len().saturating_mul(2) + 4;
+    // Each pass changes at least one task file and there are finitely many.
     for _ in 0..max_passes {
-        let rows = crate::roadmap::all_rows(&text);
+        let mut all = tasks::load_all(cwd)?;
 
         // A closed parent must not have an open descendant: reopen its chain.
-        let reopen_from = rows.iter().find_map(|parent| {
+        let reopen_from = all.iter().find_map(|parent| {
             if parent.is_open_in(open_states) {
                 return None;
             }
             let prefix = format!("{}.", parent.id);
-            rows.iter()
+            all.iter()
                 .find(|kid| kid.id.starts_with(&prefix) && kid.is_open_in(open_states))
                 .map(|kid| kid.id.clone())
         });
         if let Some(kid) = reopen_from {
-            let (next, reopened) =
-                crate::cmd::roadmap_cmds::auto_reopen_ancestors(&text, &kid, zh, open_states)?;
-            if reopened.is_empty() || next == text {
+            let reopened =
+                crate::cmd::roadmap_cmds::auto_reopen_ancestors(&mut all, &kid, zh, open_states);
+            if reopened.is_empty() {
                 break;
             }
-            text = next;
+            for id in &reopened {
+                if let Some(t) = all.iter().find(|t| &t.id == id) {
+                    tasks::save(cwd, t)?;
+                }
+            }
             fixed += reopened.len();
             continue;
         }
 
         // An open parent whose descendants are all closed must be closed.
-        let close_from = rows.iter().find_map(|parent| {
+        let close_from = all.iter().find_map(|parent| {
             if !parent.is_open_in(open_states) {
                 return None;
             }
             let prefix = format!("{}.", parent.id);
-            let kids: Vec<&crate::roadmap::TaskRow> = rows
+            let kids: Vec<&tasks::Task> = all
                 .iter()
                 .filter(|kid| kid.id.starts_with(&prefix))
                 .collect();
@@ -80,40 +82,37 @@ fn fix_parent_contradictions(
             }
         });
         if let Some(kid) = close_from {
-            let (next, closed) =
-                crate::cmd::roadmap_cmds::auto_close_ancestors(&text, &kid, zh, open_states)?;
-            if closed.is_empty() || next == text {
+            let closed =
+                crate::cmd::roadmap_cmds::auto_close_ancestors(&mut all, &kid, zh, open_states);
+            if closed.is_empty() {
                 break;
             }
-            text = next;
+            for (id, _) in &closed {
+                if let Some(t) = all.iter().find(|t| &t.id == id) {
+                    tasks::save(cwd, t)?;
+                }
+            }
             fixed += closed.len();
             continue;
         }
         break;
     }
-    Ok((text, fixed))
+    Ok(fixed)
 }
 
 pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) -> Result<i32> {
     if fix {
         // The repair itself must be one critical section: other agents may be
-        // writing rows or indexes at the same time.
+        // writing task files or indexes at the same time.
         let guard = crate::state::lock(cwd)?;
-        let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-        if road.exists() {
-            let text = std::fs::read_to_string(&road)?;
-            let open_states = schema
-                .types
-                .get("task")
-                .map(|t| t.open_states.as_slice())
-                .unwrap_or(&[]);
-            let (next, fixed) = fix_parent_contradictions(&text, schema.zh(), open_states)?;
-            if fixed > 0 && next != text {
-                write_atomic(&road, &next)?;
-                if !json {
-                    println!("doctor --fix: repaired {fixed} parent/child contradiction(s)");
-                }
-            }
+        let open_states = schema
+            .types
+            .get("task")
+            .map(|t| t.open_states.as_slice())
+            .unwrap_or(&[]);
+        let fixed = fix_parent_contradictions(cwd, schema.zh(), open_states)?;
+        if fixed > 0 && !json {
+            println!("doctor --fix: repaired {fixed} parent/child contradiction(s)");
         }
         // Zombie ledger entries: `batch-end` only closes the current task and
         // agents may not hand-edit STATE.json, so without this there is no CLI
@@ -169,8 +168,8 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
     // 1. Per-type directories: unindexed / duplicate / unresolved ids.
     for (name, tdef) in &schema.types {
         if name == "task" {
-            if !root.join("ROADMAP.md").exists() {
-                report.error("task: .w1mer/ROADMAP.md missing");
+            if !root.join(tasks::TASKS_DIR).is_dir() {
+                report.error("task: .w1mer/tasks/ missing (run 'w1mer roadmap migrate')");
             }
             continue;
         }
@@ -251,44 +250,60 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         }
     }
 
-    // 2. ROADMAP structural checks.
-    let road = root.join("ROADMAP.md");
-    if road.exists() {
-        let text = std::fs::read_to_string(&road)?;
-        let rows = crate::roadmap::all_rows(&text);
+    // 2. tasks/ structural checks.
+    let tdir = root.join(tasks::TASKS_DIR);
+    if tdir.is_dir() {
+        let files = tasks::walk_files(&tdir)?;
         let task = schema.types.get("task");
         let open_states = task.map(|t| t.open_states.as_slice()).unwrap_or(&[]);
         let legal_status = |state: &str| match task {
             Some(t) if !t.states.is_empty() => t.states.iter().any(|s| s == state),
             _ => matches!(state, "todo" | "done" | "reviewed" | "issue"),
         };
+        let mut rows: Vec<tasks::Task> = Vec::new();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for r in &rows {
-            *counts.entry(r.id.clone()).or_default() += 1;
-            if r.raw_len > 5 {
-                report.error(format!(
-                    "{id} has {} columns (unescaped `|` in a cell)",
-                    r.raw_len + 1,
-                    id = r.id
+        for f in &files {
+            let raw = match std::fs::read_to_string(&f.path) {
+                Ok(text) => text,
+                Err(e) => {
+                    report.error(format!("{}: {e}", f.path.display()));
+                    continue;
+                }
+            };
+            let mut t: tasks::Task = match toml::from_str(&raw) {
+                Ok(t) => t,
+                Err(e) => {
+                    report.error(format!("{}: {e}", f.path.display()));
+                    continue;
+                }
+            };
+            if !t.id.is_empty() && t.id != f.id {
+                report.warn(format!(
+                    "{}: id {:?} does not match its path ({})",
+                    f.path.display(),
+                    t.id,
+                    f.id
                 ));
             }
-            if !legal_status(r.status()) {
-                report.error(format!("{} has illegal status {:?}", r.id, r.status()));
+            t.id = f.id.clone();
+            *counts.entry(t.id.clone()).or_default() += 1;
+            if !legal_status(&t.state) {
+                report.error(format!("{} has illegal state {:?}", t.id, t.state));
             }
+            rows.push(t);
         }
         for (id, n) in counts.iter().filter(|(_, n)| **n > 1) {
             report.error(format!("duplicate task id {id} appears {n} times"));
         }
         // Parent/child contradictions.
-        let by_id: BTreeMap<&str, &crate::roadmap::TaskRow> =
-            rows.iter().map(|r| (r.id.as_str(), r)).collect();
+        let by_id: BTreeMap<&str, &tasks::Task> = rows.iter().map(|t| (t.id.as_str(), t)).collect();
         let mut parents_all_closed = Vec::new();
         for row in &rows {
             if !row.is_open_in(open_states) {
                 continue;
             }
             let prefix = format!("{}.", row.id);
-            let kids: Vec<&&crate::roadmap::TaskRow> = by_id
+            let kids: Vec<&&tasks::Task> = by_id
                 .iter()
                 .filter(|(id, _)| id.starts_with(&prefix))
                 .map(|(_, r)| r)
@@ -316,7 +331,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         let mut no_card = Vec::new();
         for row in &rows {
             if row.is_open_in(open_states) {
-                let (kind, d) = doc_cell_status(cwd, schema, row.doc());
+                let (kind, d) = doc_cell_status(cwd, schema, &row.doc);
                 match kind {
                     "missing" => missing_docs.push((row.id.clone(), d)),
                     "label" => label_docs.push((row.id.clone(), d)),
@@ -325,14 +340,14 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
                 }
             }
         }
-        let open = rows.iter().filter(|r| r.is_open_in(open_states)).count();
+        let open = rows.iter().filter(|t| t.is_open_in(open_states)).count();
         report.warn(format!(
-            "roadmap: {} rows, {open} open, {} closed",
+            "tasks: {} tasks, {open} open, {} closed",
             rows.len(),
             rows.len() - open
         ));
 
-        // Review doc state must agree with the task row it belongs to.
+        // Review doc state must agree with the task it belongs to.
         let mut review_mismatches = Vec::new();
         for row in &rows {
             let (rel, _) = review_doc_for(cwd, schema, &row.id);
@@ -341,12 +356,12 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
                 .ok()
                 .and_then(|meta| frontmatter::get(&meta, "state").map(str::to_string))
             else {
-                if row.status() == "reviewed" {
+                if row.state == "reviewed" {
                     review_mismatches.push(format!("{}: reviewed but {rel} is missing", row.id));
                 }
                 continue;
             };
-            let mismatch = match (row.status(), state.as_str()) {
+            let mismatch = match (row.state.as_str(), state.as_str()) {
                 ("reviewed", s) if s != "ok" => Some(format!("reviewed but review state is {s}")),
                 ("issue", s) if s != "issues" => Some(format!("issue but review state is {s}")),
                 (s, "issues") if s != "issue" => {
@@ -381,13 +396,13 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
                 report.warn(format!("parent {id} is closed but has open descendants"));
             }
             for (id, d) in &missing_docs {
-                report.warn(format!("{id} Doc points at a missing file {d}"));
+                report.warn(format!("{id} doc points at a missing file {d}"));
             }
             for (id, d) in &label_docs {
-                report.warn(format!("{id} Doc is a label, not a path: {d:?}"));
+                report.warn(format!("{id} doc is a label, not a path: {d:?}"));
             }
             for id in &no_card {
-                report.warn(format!("{id} has no detail card (Doc is empty)"));
+                report.warn(format!("{id} has no detail card (doc is empty)"));
             }
         } else {
             if !parents_all_closed.is_empty() {

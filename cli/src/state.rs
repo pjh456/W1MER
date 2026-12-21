@@ -254,6 +254,21 @@ pub fn find_entry(cwd: &Path, task: &str) -> Result<Option<TaskEntry>> {
     Ok(serde_json::from_value(entry.clone()).ok())
 }
 
+/// Remove the task-state fields a pre-0.5.0 STATE.json may still carry
+/// (state/effect/section/defer/doc live in the task files now). Returns how
+/// many fields were stripped across all entries.
+pub fn strip_task_fields(state: &mut State) -> usize {
+    let mut n = 0usize;
+    for entry in state.tasks.values_mut() {
+        for key in crate::tasks::STATE_TASK_FIELDS {
+            if entry.extra.remove(key).is_some() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 pub fn save_locked(cwd: &Path, state: &mut State) -> Result<()> {
     state.updated = Some(now_iso());
     let path = state_path(cwd);
@@ -326,6 +341,21 @@ mod tests {
         let out = serde_json::to_string(&st).unwrap();
         assert!(out.contains("future_field"));
         assert!(out.contains("\"type\":\"sub\""));
+    }
+
+    #[test]
+    fn strip_task_fields_removes_the_legacy_task_state() {
+        let text = r#"{"version":1,"tasks":{"05":{"type":"main","base":"abc","state":"done","effect":"实测","section":"bug","defer":2,"doc":"detail/x.md","future_field":42}}}"#;
+        let mut st: State = serde_json::from_str(text).unwrap();
+        assert_eq!(strip_task_fields(&mut st), 5);
+        let entry = &st.tasks["05"];
+        for key in crate::tasks::STATE_TASK_FIELDS {
+            assert!(!entry.extra.contains_key(key), "{key} survived");
+        }
+        // Unrelated extra fields survive.
+        assert_eq!(entry.extra["future_field"], 42);
+        // A second pass is a no-op.
+        assert_eq!(strip_task_fields(&mut st), 0);
     }
 
     #[test]

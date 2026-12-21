@@ -153,8 +153,8 @@ fn init_and_create_entries() {
     assert!(f.ok(&["list", "--full"]).contains("*  01"));
     assert!(f.exists(".w1mer/detail/01.md"));
     assert!(f.exists(".w1mer/review/R_01.md"));
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("detail/01.md"), "{road}");
+    let task_file = f.read(".w1mer/tasks/01/task.toml");
+    assert!(task_file.contains("detail/01.md"), "{task_file}");
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["list", "--json"])).unwrap();
     assert_eq!(json["tasks"][0]["id"], "01");
     assert_eq!(json["types"]["detail"][0]["id"], "01");
@@ -206,12 +206,12 @@ fn w1mer_is_a_nested_repo_that_commits_every_mutation() {
     f.ok(&["ensure", "02"]);
     assert_eq!(f.w1mer_commit_count(), before, "ensure churned a commit");
 
-    // archive moves the closed row and commits the move.
+    // archive moves the closed task tree and commits the move.
     f.ok(&["archive", "--keep-recent", "0"]);
     assert!(
         f.w1mer_log()
             .lines()
-            .any(|l| l.starts_with("archive: ") && l.contains("closed rows")),
+            .any(|l| l.starts_with("archive: ") && l.contains("closed task tree")),
         "{}",
         f.w1mer_log()
     );
@@ -417,17 +417,17 @@ fn doc_graph_nodes_carry_states_and_list_defaults_to_open() {
 }
 
 #[test]
-fn list_id_falls_back_to_unmarked_archive_rows() {
+fn list_id_falls_back_to_the_archive_tree() {
     let f = Fixture::new();
-    // The archive written by `archive` carries `## section` headings but no
-    // w1mer:task markers; the row scan must still find them.
-    f.write(
-        ".w1mer/ROADMAP_ARCHIVE.md",
-        "# Roadmap archive\n\n## perf\n\n\
-         | # | Task | Doc | Status | Defer | Effect |\n\
-         |---|---|---|---|---|---|\n\
-         | 99 | archived task | — | done | 0 | 已收尾 |\n",
-    );
+    // The archive is a directory tree with no markers at all; the id
+    // lookup must find a task that only lives under tasks_archive/.
+    let dir = f.path().join(".w1mer/tasks_archive/99");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("task.toml"),
+        "id = \"99\"\nstate = \"done\"\nsection = \"perf\"\ndefer = 0\ndoc = \"—\"\ntitle = \"archived task\"\neffect = \"已收尾\"\nbody = \"\"\n",
+    )
+    .unwrap();
     let one = f.ok(&["list", "--id", "99"]);
     assert!(one.contains("archived task"), "{one}");
     assert!(one.contains("[perf]"), "{one}");
@@ -647,8 +647,8 @@ fn custom_type_can_link_its_doc_to_the_parent_task() {
     f.ok(&["new", "task", "--section", "perf", "--title", "父任务"]);
     f.ok(&["new", "rfc", "--parent", "01", "--title", "设计"]);
     assert!(f.exists(".w1mer/rfc/RFC_01_设计.md"));
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("rfc/RFC_01_设计.md"), "{road}");
+    let task_file = f.read(".w1mer/tasks/01/task.toml");
+    assert!(task_file.contains("rfc/RFC_01_设计.md"), "{task_file}");
 }
 
 #[test]
@@ -835,16 +835,11 @@ fn child_task_inherits_parent_section() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "bug", "--title", "父任务"]);
     f.ok(&["new", "task", "--parent", "01", "--title", "子任务"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    let bug = road.find("<!-- w1mer:task:bug -->").expect("bug marker");
-    let feature = road
-        .find("<!-- w1mer:task:feature -->")
-        .expect("feature marker");
-    let child = road.find("| 01.1 |").expect("child row");
-    assert!(
-        bug < child && child < feature,
-        "child left its parent section:\n{road}"
-    );
+    // The child's section comes from the parent's task file.
+    let child = f.read(".w1mer/tasks/01/1/task.toml");
+    assert!(child.contains("section = \"bug\""), "{child}");
+    let parent = f.read(".w1mer/tasks/01/task.toml");
+    assert!(parent.contains("section = \"bug\""), "{parent}");
 }
 
 #[test]
@@ -882,14 +877,18 @@ fn re_rank_and_next_honor_custom_task_states() {
     f.ok(&["defer", "03"]);
 
     f.ok(&["re-rank"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    let p02 = road.find("| 02 |").expect("row 02");
-    let p01 = road.find("| 01 |").expect("row 01");
-    let p03 = road.find("| 03 |").expect("row 03");
-    // `blocked` is open (deferred first), `todo` is still open, and the custom
-    // closed `cancelled` row moves to the bottom with its defer reset.
-    assert!(p02 < p01 && p01 < p03, "{road}");
-    assert!(road.contains("| 03 | 三 | — | cancelled | 0 |"), "{road}");
+    // The display order is computed from the task tree: `list --all` shows
+    // every schema state; the deferred open task comes first, then the
+    // other open task; the custom closed state sinks to the bottom.
+    let list = f.ok(&["list", "--all"]);
+    let p02 = list.find("02").expect("row 02");
+    let p01 = list.find("01").expect("row 01");
+    let p03 = list.find("03").expect("row 03");
+    assert!(p02 < p01 && p01 < p03, "{list}");
+    // re-rank reset the closed task's defer counter.
+    let t03 = f.read(".w1mer/tasks/03/task.toml");
+    assert!(t03.contains("defer = 0"), "{t03}");
+    assert!(t03.contains("cancelled"), "{t03}");
 
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
     assert_eq!(json["implementer"]["task"], "02", "{json}");
@@ -1019,36 +1018,32 @@ fn archive_keeps_ids_monotonic() {
     f.ok(&["new", "task", "--section", "perf", "--title", "二"]);
     f.ok(&["set", "task", "01", "--state", "done"]);
     let out = f.ok(&["archive", "--keep-recent", "0"]);
-    assert!(out.contains("archived 1 roadmap row"), "{out}");
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(!road.contains("| 01 |"));
-    assert!(road.contains("| 02 |"));
-    let archive = f.read(".w1mer/ROADMAP_ARCHIVE.md");
-    assert!(archive.contains("| 01 |"));
+    assert!(out.contains("archived 1 task tree"), "{out}");
+    // The closed tree moved to the archive; the open task stayed.
+    assert!(!f.exists(".w1mer/tasks/01"));
+    assert!(f.exists(".w1mer/tasks_archive/01/task.toml"));
+    assert!(f.exists(".w1mer/tasks/02/task.toml"));
     // The next id must not collide with the archived one.
     f.ok(&["new", "task", "--section", "perf", "--title", "三"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 03 |"), "{road}");
+    assert!(f.exists(".w1mer/tasks/03/task.toml"));
     // Dry run reports without writing.
     let out = f.ok(&["archive", "--dry-run"]);
     assert!(out.starts_with("would archive"));
 }
 
 #[test]
-fn archive_handles_a_crlf_roadmap() {
+fn migrate_and_archive_handle_a_crlf_roadmap() {
     let f = Fixture::new();
-    f.ok(&["new", "task", "--section", "perf", "--title", "一"]);
-    f.ok(&["new", "task", "--section", "perf", "--title", "二"]);
-    f.ok(&["set", "task", "01", "--state", "done"]);
-    let crlf = f.read(".w1mer/ROADMAP.md").replace('\n', "\r\n");
-    std::fs::write(f.path().join(".w1mer/ROADMAP.md"), crlf).unwrap();
+    // A legacy CRLF table: migrate must parse it into the task tree.
+    let table =
+        "<!-- w1mer:task:perf -->\n| 01 | 一 | — | done | 0 | |\n| 02 | 二 | — | todo | 0 | |\n";
+    f.write(".w1mer/ROADMAP.md", &table.replace('\n', "\r\n"));
 
+    f.ok(&["roadmap", "migrate"]);
     f.ok(&["archive", "--keep-recent", "0"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(!road.contains('\r'), "{road:?}");
-    assert!(!road.contains("| 01 |"), "{road}");
-    assert!(road.contains("| 02 |"), "{road}");
-    assert!(f.read(".w1mer/ROADMAP_ARCHIVE.md").contains("| 01 |"));
+    assert!(f.exists(".w1mer/tasks_archive/01/task.toml"));
+    assert!(!f.exists(".w1mer/tasks/01"));
+    assert!(f.exists(".w1mer/tasks/02/task.toml"));
 }
 
 #[test]
@@ -1060,8 +1055,10 @@ fn set_task_reports_a_section_move_from_the_command_layer() {
     // Staying in the same section stays quiet.
     let out = f.ok(&["set", "task", "01", "--section", "bug", "--state", "done"]);
     assert!(!out.contains("moved"), "{out}");
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 移动我 | — | done | 0 |"), "{road}");
+    let task_file = f.read(".w1mer/tasks/01/task.toml");
+    assert!(task_file.contains("section = \"bug\""), "{task_file}");
+    assert!(task_file.contains("state = \"done\""), "{task_file}");
+    assert!(task_file.contains("移动我"), "{task_file}");
 }
 
 #[test]
@@ -1072,14 +1069,14 @@ fn set_task_closes_finished_ancestors() {
     f.ok(&["new", "task", "--parent", "01", "--title", "子二"]);
 
     f.ok(&["set", "task", "01.1", "--state", "done"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
+    let parent = f.read(".w1mer/tasks/01/task.toml");
+    assert!(parent.contains("state = \"todo\""), "{parent}");
 
     let out = f.ok(&["set", "task", "01.2", "--state", "done"]);
     assert!(out.contains("auto-closed 01 -> done"), "{out}");
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 父 | — | done |"), "{road}");
-    assert!(road.contains("all subtasks closed"), "{road}");
+    let parent = f.read(".w1mer/tasks/01/task.toml");
+    assert!(parent.contains("state = \"done\""), "{parent}");
+    assert!(parent.contains("all subtasks closed"), "{parent}");
 }
 
 #[test]
@@ -1091,9 +1088,10 @@ fn auto_close_walks_nested_epics_and_uses_reviewed() {
     let out = f.ok(&["set", "task", "01.1.1", "--state", "reviewed"]);
     assert!(out.contains("auto-closed 01.1 -> reviewed"), "{out}");
     assert!(out.contains("auto-closed 01 -> reviewed"), "{out}");
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 顶层 | — | reviewed |"), "{road}");
-    assert!(road.contains("| 01.1 | 中层 | — | reviewed |"), "{road}");
+    let root = f.read(".w1mer/tasks/01/task.toml");
+    assert!(root.contains("state = \"reviewed\""), "{root}");
+    let mid = f.read(".w1mer/tasks/01/1/task.toml");
+    assert!(mid.contains("state = \"reviewed\""), "{mid}");
 }
 
 #[test]
@@ -1104,9 +1102,9 @@ fn reopening_a_child_reopens_closed_ancestors() {
     f.ok(&["set", "task", "01.1", "--state", "done"]);
     let out = f.ok(&["set", "task", "01.1", "--state", "issue"]);
     assert!(out.contains("reopened 01 -> todo"), "{out}");
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
-    assert!(road.contains("parent reopened"), "{road}");
+    let parent = f.read(".w1mer/tasks/01/task.toml");
+    assert!(parent.contains("state = \"todo\""), "{parent}");
+    assert!(parent.contains("parent reopened"), "{parent}");
 }
 
 #[test]
@@ -1117,13 +1115,14 @@ fn reopening_walks_past_skipped_and_open_ancestors() {
     // (01.1 was never created). The walk must skip the gap to reopen 01.
     f.ok(&["set", "task", "01", "--state", "done", "--no-auto-close"]);
     f.ok(&["new", "task", "--parent", "01.1", "--title", "叶子"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01.1.1 |"), "{road}");
-    assert!(road.contains("| 01 | 顶层 | — | done |"), "{road}");
+    assert!(f.exists(".w1mer/tasks/01/1/1/task.toml"));
+    assert!(f
+        .read(".w1mer/tasks/01/task.toml")
+        .contains("state = \"done\""));
 
     f.ok(&["doctor", "--fix"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 顶层 | — | todo |"), "{road}");
+    let parent = f.read(".w1mer/tasks/01/task.toml");
+    assert!(parent.contains("state = \"todo\""), "{parent}");
 }
 
 #[test]
@@ -1132,8 +1131,8 @@ fn no_auto_close_keeps_the_parent_open() {
     f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
     f.ok(&["new", "task", "--parent", "01", "--title", "子"]);
     f.ok(&["set", "task", "01.1", "--state", "done", "--no-auto-close"]);
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("| 01 | 父 | — | todo |"), "{road}");
+    let parent = f.read(".w1mer/tasks/01/task.toml");
+    assert!(parent.contains("state = \"todo\""), "{parent}");
 }
 
 #[test]
@@ -1220,7 +1219,7 @@ fn doctor_aggregates_and_verbose_expands() {
     assert!(compact.contains("1 label"), "{compact}");
     assert!(compact.contains("0 error(s)"));
     let verbose = f.ok(&["doctor", "--verbose"]);
-    assert!(verbose.contains("Doc is a label"), "{verbose}");
+    assert!(verbose.contains("doc is a label"), "{verbose}");
 }
 
 #[test]
@@ -1433,12 +1432,11 @@ fn doctor_fix_repairs_parent_contradictions_and_rebuilds_the_graph() {
     let fixed = f.ok(&["doctor", "--fix"]);
     assert!(fixed.contains("repaired 2 parent/child"), "{fixed}");
 
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(
-        road.contains("| 01 | 父一 | detail/01.md | todo |"),
-        "{road}"
-    );
-    assert!(road.contains("| 02 | 父二 | — | done |"), "{road}");
+    let t01 = f.read(".w1mer/tasks/01/task.toml");
+    assert!(t01.contains("state = \"todo\""), "{t01}");
+    assert!(t01.contains("detail/01.md"), "{t01}");
+    let t02 = f.read(".w1mer/tasks/02/task.toml");
+    assert!(t02.contains("state = \"done\""), "{t02}");
     assert!(
         f.read(".w1mer/doc_graph.json").contains("detail/01.md"),
         "doctor --fix did not rebuild doc_graph.json"
@@ -1602,9 +1600,15 @@ fn concurrency_lock_keeps_parallel_writers_from_losing_rows() {
     for mut c in children {
         assert!(c.wait().unwrap().success());
     }
-    let road = f.read(".w1mer/ROADMAP.md");
-    let rows = road.matches("| 并发").count();
-    assert_eq!(rows, 12, "lost rows under concurrency:\n{road}");
+    // Each writer landed its own task file under the lock.
+    let mut files = 0usize;
+    for i in 1..=12 {
+        let path = f.path().join(format!(".w1mer/tasks/{i:02}/task.toml"));
+        if path.exists() {
+            files += 1;
+        }
+    }
+    assert_eq!(files, 12, "lost tasks under concurrency");
 }
 
 #[test]
@@ -1944,9 +1948,9 @@ fn retitle_migrates_legacy_docs_end_to_end() {
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
-    let road = f.read(".w1mer/ROADMAP.md");
-    assert!(road.contains("detail/1336.md"), "{road}");
-    assert!(!road.contains("1336_test262"), "{road}");
+    let task_file = f.read(".w1mer/tasks/12/task.toml");
+    assert!(task_file.contains("detail/1336.md"), "{task_file}");
+    assert!(!task_file.contains("1336_test262"), "{task_file}");
     let card = f.read(".w1mer/detail/1336.md");
     assert!(card.contains("detail/204.md"), "{card}");
     let graph: serde_json::Value = serde_json::from_str(&f.read(".w1mer/doc_graph.json")).unwrap();

@@ -1,8 +1,8 @@
 //! `list`: human and JSON views over the archive.
 //!
-//! The human task view is the read path of a long ROADMAP, so it stays on a
-//! hard budget: one short line per row by default, `--full` for the old
-//! detail view, `--id` for a single full row. `--json` is machine-facing
+//! The human task view is the read path of a long task tree, so it stays on
+//! a hard budget: one short line per task by default, `--full` for the old
+//! detail view, `--id` for a single full task. `--json` is machine-facing
 //! and keeps every field.
 
 use anyhow::{anyhow, Result};
@@ -12,6 +12,7 @@ use super::codebase::codebase_modules;
 use super::series::{collect_files, entry_is_closed, preorder_sort};
 use crate::frontmatter;
 use crate::schema::{Schema, TypeDef};
+use crate::tasks;
 use crate::util::PLANNING_DIR;
 
 /// The flag set is the command surface; one argument per CLI flag.
@@ -20,7 +21,7 @@ pub fn run_list(
     cwd: &Path,
     schema: &Schema,
     kind: Option<&str>,
-    shown: &[&str],
+    shown: &[String],
     include_frozen: bool,
     json: bool,
     full: bool,
@@ -43,29 +44,28 @@ pub fn run_list(
     if json {
         let mut root = serde_json::Map::new();
         if kind.is_none() || kind == Some("task") {
-            let text = std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md"))
-                .unwrap_or_default();
             let open_states = schema
                 .types
                 .get("task")
                 .map(|t| t.open_states.as_slice())
                 .unwrap_or(&[]);
-            let tasks: Vec<serde_json::Value> = crate::roadmap::ordered_rows(
-                &text,
+            let tasks: Vec<serde_json::Value> = crate::tasks::ordered(
+                crate::tasks::load_all(cwd)?,
                 include_frozen,
                 &schema.frozen_sections,
                 open_states,
+                &crate::tasks::section_order(cwd),
             )
             .into_iter()
-            .filter(|r| shown.contains(&r.status()))
-            .map(|r| {
+            .filter(|t| shown.iter().any(|s| s == &t.state))
+            .map(|t| {
                 serde_json::json!({
-                    "id": r.id,
-                    "section": r.section,
-                    "title": r.title(),
-                    "doc": r.doc(),
-                    "status": r.status(),
-                    "defer": r.defer(),
+                    "id": t.id,
+                    "section": t.section,
+                    "title": t.title,
+                    "doc": t.doc,
+                    "status": t.state,
+                    "defer": t.defer,
                 })
             })
             .collect();
@@ -172,54 +172,29 @@ pub fn run_list(
     Ok(())
 }
 
-/// Full text of one task row: every cell, the Effect column included.
+/// Full text of one task: every field, the effect and body included.
 ///
-/// `archive` moves closed rows to `ROADMAP_ARCHIVE.md`, so a lookup of an
+/// `archive` moves closed task trees to `tasks_archive/`, so a lookup of an
 /// archived task keeps working.
 fn print_task_full(cwd: &Path, id: &str) -> Result<()> {
-    let row = task_row(cwd, id)
-        .ok_or_else(|| anyhow!("task {id} not found in ROADMAP.md or ROADMAP_ARCHIVE.md"))?;
-    println!("task {} [{}]", row.id, row.section);
-    println!("  title:  {}", row.title());
-    println!("  doc:    {}", row.doc());
-    println!("  state:  {}", row.status());
-    println!("  defer:  {}", row.defer());
-    println!("  effect: {}", row.cells[4]);
+    let t = tasks::load_one(cwd, id)?
+        .ok_or_else(|| anyhow!("task {id} not found in tasks/ or tasks_archive/"))?;
+    println!("task {} [{}]", t.id, t.section);
+    println!("  title:  {}", t.title);
+    println!("  doc:    {}", t.doc);
+    println!("  state:  {}", t.state);
+    println!("  defer:  {}", t.defer);
+    println!("  effect: {}", t.effect);
+    if !t.body.is_empty() {
+        println!("  body:");
+        for line in t.body.lines() {
+            println!("    {line}");
+        }
+    }
     Ok(())
 }
 
-/// A task row by id, live roadmap first, archive as fallback.
-///
-/// The archive's sections carry `## <name>` headings but no `w1mer:task`
-/// markers, so the fallback scans its rows line by line.
-pub(crate) fn task_row(cwd: &Path, id: &str) -> Option<crate::roadmap::TaskRow> {
-    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-    if let Ok(text) = std::fs::read_to_string(&road) {
-        if let Some(row) = crate::roadmap::all_rows(&text)
-            .into_iter()
-            .find(|r| r.id == id)
-        {
-            return Some(row);
-        }
-    }
-    let arch = cwd.join(PLANNING_DIR).join("ROADMAP_ARCHIVE.md");
-    let text = std::fs::read_to_string(arch).ok()?;
-    let mut section = String::from("-");
-    for line in text.lines() {
-        if let Some(name) = line.strip_prefix("## ") {
-            section = name.trim().to_string();
-            continue;
-        }
-        if let Some((row_id, cells, raw_len)) = crate::roadmap::parse_row(line) {
-            if row_id == id {
-                return Some(crate::roadmap::TaskRow {
-                    section,
-                    id: row_id,
-                    cells,
-                    raw_len,
-                });
-            }
-        }
-    }
-    None
+/// A task by id, live tree first, archive as fallback.
+pub(crate) fn task_row(cwd: &Path, id: &str) -> Option<crate::tasks::Task> {
+    tasks::load_one(cwd, id).ok().flatten()
 }

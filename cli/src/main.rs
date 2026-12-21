@@ -188,7 +188,7 @@ enum Cmd {
         /// Adopt every unindexed `*.md` under the given directory
         #[arg(long)]
         all: bool,
-        /// Also adopt files that ROADMAP Doc cells point at
+        /// Also adopt files that task doc fields point at
         #[arg(long)]
         include_referenced: bool,
     },
@@ -240,9 +240,9 @@ enum Cmd {
         #[arg(long, value_name = "ID")]
         id: Option<String>,
     },
-    /// Increment a task row's defer counter (it was skipped)
+    /// Increment a task's defer counter (it was skipped)
     Defer { id: String },
-    /// Re-sort ROADMAP sections by (defer desc, id asc); closed rows sink
+    /// Re-sort the task tree by (defer desc, id asc); closed tasks sink
     #[command(name = "re-rank")]
     ReRank,
     /// Migrate legacy docs: complete frontmatter, pure-id filenames,
@@ -258,7 +258,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// ROADMAP row maintenance commands
+    /// Task tree maintenance commands
     Roadmap {
         #[command(subcommand)]
         cmd: RoadmapCmd,
@@ -328,7 +328,7 @@ enum Cmd {
         #[arg(long)]
         min: String,
     },
-    /// Move closed task trees out of ROADMAP.md and trim STATE.json
+    /// Move closed task trees into tasks_archive/ and trim STATE.json
     Archive {
         #[arg(long, default_value_t = 20)]
         keep_recent: usize,
@@ -343,19 +343,32 @@ fn kind_of(raw: &str) -> Result<BatchType> {
 
 #[derive(Subcommand)]
 enum RoadmapCmd {
-    /// Shrink oversized Task/Effect cells; the task overflow moves into the
-    /// row's Doc document (`--check` reports, `--apply` migrates)
+    /// Shrink oversized title/effect fields; the title overflow moves into
+    /// the task's body (`--check` reports, `--apply` migrates)
     Trim {
         /// Report violations and change nothing (the default)
         #[arg(long)]
         check: bool,
-        /// Trim the rows and append the overflow to the Doc files
+        /// Trim the tasks and append the overflow to their bodies
         #[arg(long)]
         apply: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
     },
+    /// Regenerate the ROADMAP.md view from .w1mer/tasks/ (the file is a
+    /// read-only export; edit tasks through the CLI instead)
+    Export {
+        /// Write the view to this file instead of printing it
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+    },
+    /// One-time migration: split ROADMAP.md / ROADMAP_ARCHIVE.md tables into
+    /// the nested .w1mer/tasks/ tree. Every level materializes its own
+    /// task.toml (a parent is a task of its own, so subdividing a task only
+    /// adds a subdirectory); existing task files are skipped, the Markdown
+    /// files stay as they are.
+    Migrate,
 }
 
 fn parse_lines(raw: &str) -> Result<(usize, usize)> {
@@ -588,7 +601,7 @@ fn real_main() -> Result<i32> {
                 )?
             } else {
                 if section.is_some() || effect.is_some() || *register_if_missing {
-                    bail!("--effect/--section/--register-if-missing only apply to task rows");
+                    bail!("--effect/--section/--register-if-missing only apply to tasks");
                 }
                 cmd::set::run_set(&cwd, &schema, kind, id, state.as_deref())?
             }
@@ -605,7 +618,8 @@ fn real_main() -> Result<i32> {
             full,
             id,
         } => {
-            let shown = cmd::roadmap_cmds::shown_states(*all, *todo, *done, *issue, *reviewed);
+            let shown =
+                cmd::roadmap_cmds::shown_states(&schema, *all, *todo, *done, *issue, *reviewed);
             cmd::list::run_list(
                 &cwd,
                 &schema,
@@ -643,6 +657,10 @@ fn real_main() -> Result<i32> {
                     },
                 )
             }
+            RoadmapCmd::Export { out } => {
+                cmd::export::run(&cwd, &schema, &cmd::export::ExportArgs { out: out.clone() })?
+            }
+            RoadmapCmd::Migrate => cmd::migrate::run(&cwd, &schema)?,
         },
         Cmd::Build => cmd::build::run_build(&cwd, &schema)?,
         Cmd::Orphans {

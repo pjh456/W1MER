@@ -35,6 +35,7 @@ pub const ARTIFACT_REGISTRY: &[u8] =
 
 pub static TEMPLATES: &[Asset] = &[
     tpl!("w1mer/ROADMAP.md"),
+    tpl!("w1mer/tasks/.gitkeep"),
     tpl!("w1mer/codebase/CONVENTIONS.md"),
     tpl!("w1mer/codebase/INDEX.md"),
     tpl!("w1mer/codebase/STACK.md"),

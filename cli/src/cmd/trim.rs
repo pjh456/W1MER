@@ -1,41 +1,34 @@
-//! `w1mer roadmap trim`: the row-budget migration for `ROADMAP.md`.
+//! `w1mer roadmap trim`: the field-budget migration for the task tree.
 //!
-//! Three budgets: a Task cell holds at most 80 characters (one conclusion
-//! sentence), an Effect cell at most 240, and a whole row at most 200.
+//! Two budgets: a task's `title` holds at most 80 characters (one conclusion
+//! sentence), its `effect` at most 240.
 //!
-//! `--check` counts the violations row by row (exit 1 when any remain).
-//! `--apply` rewrites every row: the Task cell is cut to its first sentence
-//! and the overflow moves under a `## 任务全文（trim 迁移）` section at the
-//! end of the document the row's Doc cell points at (a row whose Doc is
-//! missing or unresolvable keeps its full Task text — there is nowhere to
-//! move it); the Effect cell is cut to its first sentence within 240 chars.
-//! Everything is computed before anything is written, the graph is rebuilt
-//! afterwards, and every moved text must be findable in its target document.
+//! `--check` counts the violations task by task (exit 1 when any remain).
+//! `--apply` rewrites every violating task: the title is cut to its first
+//! sentence (capped at 80 when the sentence itself runs over) and the
+//! overflow moves into the task's `body` — the full task text lives there;
+//! the effect is cut to its first sentence within 240 chars (the overflow is
+//! dropped by design: the effect keeps the conclusion only). Everything is
+//! computed before anything is written, the graph is rebuilt afterwards, and
+//! every moved text must be findable in the task's body.
 
 use anyhow::{bail, Result};
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::build::{build_inner_quiet, GRAPH_NAME};
-use super::series::doc_token_candidates;
-use crate::roadmap;
 use crate::schema::Schema;
-use crate::util::{write_atomic, PLANNING_DIR};
+use crate::tasks::{self, Task};
 use crate::wstore;
 
-/// Task cell budget in characters.
+/// Title budget in characters.
 pub const TASK_MAX_CHARS: usize = 80;
-/// Effect cell budget in characters.
+/// Effect budget in characters.
 pub const EFFECT_MAX_CHARS: usize = 240;
-/// Whole-row budget in characters.
-pub const ROW_MAX_CHARS: usize = 200;
-/// The section the migrated full texts land in, at the end of a Doc file.
-pub const FULL_SECTION: &str = "## 任务全文（trim 迁移）";
 
 pub struct TrimArgs {
     /// Report violations and change nothing.
     pub check: bool,
-    /// Rewrite the rows and append the overflow to the Doc files.
+    /// Rewrite the tasks and move the title overflow into their bodies.
     pub apply: bool,
     /// Machine-readable output.
     pub json: bool,
@@ -56,27 +49,22 @@ pub fn run(cwd: &Path, schema: &Schema, args: &TrimArgs) -> Result<i32> {
 // --check
 // ---------------------------------------------------------------------------
 
-/// One row over at least one budget: the three measurements and which of
+/// One task over at least one budget: the two measurements and which of
 /// them exceeded.
 #[derive(Debug)]
 struct RowViolation {
     id: String,
     task: usize,
     effect: usize,
-    row: usize,
     kinds: Vec<&'static str>,
 }
 
 fn check_scan(cwd: &Path) -> Result<Vec<RowViolation>> {
-    let text = std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md"))?;
+    let all = tasks::load_all(cwd)?;
     let mut out = Vec::new();
-    for line in text.lines() {
-        let Some((id, cells, _)) = roadmap::parse_row(line) else {
-            continue;
-        };
-        let task = cells[0].chars().count();
-        let effect = cells[4].chars().count();
-        let row = line.chars().count();
+    for t in &all {
+        let task = t.title.chars().count();
+        let effect = t.effect.chars().count();
         let mut kinds: Vec<&'static str> = Vec::new();
         if task > TASK_MAX_CHARS {
             kinds.push("task");
@@ -84,15 +72,11 @@ fn check_scan(cwd: &Path) -> Result<Vec<RowViolation>> {
         if effect > EFFECT_MAX_CHARS {
             kinds.push("effect");
         }
-        if row > ROW_MAX_CHARS {
-            kinds.push("row");
-        }
         if !kinds.is_empty() {
             out.push(RowViolation {
-                id,
+                id: t.id.clone(),
                 task,
                 effect,
-                row,
                 kinds,
             });
         }
@@ -104,21 +88,18 @@ fn check(cwd: &Path, json: bool) -> Result<i32> {
     let rows = check_scan(cwd)?;
     let task_over = rows.iter().filter(|r| r.kinds.contains(&"task")).count();
     let effect_over = rows.iter().filter(|r| r.kinds.contains(&"effect")).count();
-    let row_over = rows.iter().filter(|r| r.kinds.contains(&"row")).count();
     if json {
         let out = serde_json::json!({
             "rows": rows.iter().map(|r| serde_json::json!({
                 "id": r.id,
                 "task_chars": r.task,
                 "effect_chars": r.effect,
-                "row_chars": r.row,
                 "violations": r.kinds,
             })).collect::<Vec<_>>(),
             "summary": {
                 "rows_with_violations": rows.len(),
                 "task_over": task_over,
                 "effect_over": effect_over,
-                "row_over": row_over,
             },
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -133,13 +114,10 @@ fn check(cwd: &Path, json: bool) -> Result<i32> {
             if r.kinds.contains(&"effect") {
                 parts.push(format!("effect {} chars (> {EFFECT_MAX_CHARS})", r.effect));
             }
-            if r.kinds.contains(&"row") {
-                parts.push(format!("row {} chars (> {ROW_MAX_CHARS})", r.row));
-            }
             println!("{}: {}", r.id, parts.join("; "));
         }
         println!(
-            "roadmap trim check: {} row(s) over the limits (task {task_over}, effect {effect_over}, row {row_over})",
+            "roadmap trim check: {} task(s) over the limits (task {task_over}, effect {effect_over})",
             rows.len()
         );
     }
@@ -152,7 +130,7 @@ fn check(cwd: &Path, json: bool) -> Result<i32> {
 
 /// The first sentence of a text (through the first `。`) and the remainder;
 /// a text without `。` is a single sentence.
-fn split_first_sentence(text: &str) -> (&str, &str) {
+pub fn split_first_sentence(text: &str) -> (&str, &str) {
     match text.find('。') {
         Some(i) => {
             let end = i + '。'.len_utf8();
@@ -162,10 +140,10 @@ fn split_first_sentence(text: &str) -> (&str, &str) {
     }
 }
 
-/// Task cell repair: the first sentence, capped at `TASK_MAX_CHARS` when the
-/// sentence itself runs over. Returns the new cell text and the overflow
-/// that moves to the row's Doc.
-fn trim_title(title: &str) -> (String, String) {
+/// Title repair: the first sentence, capped at `TASK_MAX_CHARS` when the
+/// sentence itself runs over. Returns the new title text and the overflow
+/// that moves to the task's body.
+pub fn trim_title(title: &str) -> (String, String) {
     let (sent, rest) = split_first_sentence(title);
     if sent.chars().count() <= TASK_MAX_CHARS {
         return (sent.to_string(), rest.to_string());
@@ -180,10 +158,10 @@ fn trim_title(title: &str) -> (String, String) {
     (head, overflow)
 }
 
-/// Effect cell repair: the first sentence, truncated to `EFFECT_MAX_CHARS`
+/// Effect repair: the first sentence, truncated to `EFFECT_MAX_CHARS`
 /// (239 chars plus the ellipsis when cut). The overflow is dropped by
-/// design: the Effect cell keeps the conclusion only.
-fn trim_effect(effect: &str) -> String {
+/// design: the effect keeps the conclusion only.
+pub fn trim_effect(effect: &str) -> String {
     let (sent, _) = split_first_sentence(effect);
     if sent.chars().count() <= EFFECT_MAX_CHARS {
         return sent.to_string();
@@ -193,39 +171,9 @@ fn trim_effect(effect: &str) -> String {
     out
 }
 
-/// The document a Doc cell points at: the first candidate path that exists.
-/// `None` for an empty or dash cell and for an unresolvable label.
-fn doc_target(cwd: &Path, schema: &Schema, cell: &str) -> Option<PathBuf> {
-    let token = cell.split_whitespace().next()?;
-    if token.is_empty() || token == "—" || token == "-" {
-        return None;
-    }
-    doc_token_candidates(cwd, schema, token)
-        .into_iter()
-        .find(|p| p.exists())
-}
-
-/// The doc's new content: the migrated full texts under the
-/// `## 任务全文（trim 迁移）` section at the end of the file. The heading is
-/// created once; a doc that already carries the section just stacks the new
-/// paragraphs under it.
-fn append_full_texts(path: &Path, texts: &[String]) -> Result<String> {
-    let mut content = std::fs::read_to_string(path)?;
-    if !content.ends_with('\n') {
-        content.push('\n');
-    }
-    if !content.contains(FULL_SECTION) {
-        content.push_str(&format!("\n{FULL_SECTION}\n"));
-    }
-    for t in texts {
-        content.push_str(&format!("\n{}\n", t.trim()));
-    }
-    Ok(content)
-}
-
 /// Node and edge counts of the current graph file.
 fn graph_counts(cwd: &Path) -> Result<(usize, usize)> {
-    let text = std::fs::read_to_string(cwd.join(PLANNING_DIR).join(GRAPH_NAME))?;
+    let text = std::fs::read_to_string(cwd.join(crate::util::PLANNING_DIR).join(GRAPH_NAME))?;
     let graph: serde_json::Value = serde_json::from_str(&text)?;
     let count = |key: &str| graph[key].as_array().map(|a| a.len()).unwrap_or(0);
     Ok((count("nodes"), count("edges")))
@@ -233,101 +181,71 @@ fn graph_counts(cwd: &Path) -> Result<(usize, usize)> {
 
 fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
     let _guard = crate::state::lock(cwd)?;
-    let road = cwd.join(PLANNING_DIR).join("ROADMAP.md");
-    let text = std::fs::read_to_string(&road)?;
 
     // The pre-state graph: the rebuild after the rewrite must not lose edges.
     build_inner_quiet(cwd, schema)?;
     let (pre_nodes, pre_edges) = graph_counts(cwd)?;
 
-    // Pass one: plan every row rewrite; collect the task overflows per doc.
-    let mut appends: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-    let mut out_lines: Vec<String> = Vec::with_capacity(text.lines().count());
+    let all = tasks::load_all(cwd)?;
     let mut tasks_trimmed = 0usize;
     let mut effects_trimmed = 0usize;
-    for line in text.lines() {
-        let Some((id, mut cells, raw_len)) = roadmap::parse_row(line) else {
-            out_lines.push(line.to_string());
-            continue;
-        };
-        // A row with unescaped `|` cells (more cells than the five columns)
-        // is left byte-identical; a missing Effect cell (raw_len < 5) is the
-        // normal hand-written shape and parses fine.
-        if raw_len > 5 {
-            out_lines.push(line.to_string());
-            continue;
-        }
-        let mut changed = false;
-        if let Some(doc) = doc_target(cwd, schema, cells[1].trim()) {
-            let (new_title, overflow) = trim_title(&cells[0]);
-            if new_title != cells[0] {
-                cells[0] = new_title;
-                changed = true;
-                tasks_trimmed += 1;
-                if !overflow.is_empty() {
-                    appends.entry(doc).or_default().push(overflow);
+    let mut changed: Vec<Task> = Vec::new();
+    for mut t in all {
+        let mut task_changed = false;
+        if t.title.chars().count() > TASK_MAX_CHARS || t.title.contains('。') {
+            let (new_title, overflow) = trim_title(&t.title);
+            if new_title != t.title {
+                let old_body = std::mem::take(&mut t.body);
+                t.title = new_title;
+                t.body = if overflow.is_empty() {
+                    old_body
+                } else if old_body.is_empty() {
+                    overflow.clone()
+                } else {
+                    format!("{old_body}\n{overflow}")
+                };
+                // Zero loss: the moved text must be findable in the body.
+                if !overflow.is_empty() && !t.body.contains(&overflow) {
+                    bail!("zero-loss violation: task {} lost its title overflow", t.id);
                 }
+                task_changed = true;
+                tasks_trimmed += 1;
             }
         }
-        let new_effect = trim_effect(&cells[4]);
-        if new_effect != cells[4] {
-            cells[4] = new_effect;
-            changed = true;
-            effects_trimmed += 1;
+        if t.effect.chars().count() > EFFECT_MAX_CHARS || t.effect.contains('。') {
+            let new_effect = trim_effect(&t.effect);
+            if new_effect != t.effect {
+                t.effect = new_effect;
+                task_changed = true;
+                effects_trimmed += 1;
+            }
         }
-        out_lines.push(if changed {
-            roadmap::fmt_row(&id, &cells)
-        } else {
-            line.to_string()
-        });
+        if task_changed {
+            changed.push(t);
+        }
     }
-    let mut new_text = out_lines.join("\n");
-    new_text.push('\n');
 
     if tasks_trimmed == 0 && effects_trimmed == 0 {
         println!("roadmap trim apply: nothing to do");
         return Ok(0);
     }
 
-    // Pass two: compute every doc's new content and verify zero loss — each
-    // moved text must be findable in its target doc before anything is written.
-    let mut docs_appended = 0usize;
-    let mut paragraphs = 0usize;
-    let mut new_docs: Vec<(PathBuf, String)> = Vec::new();
-    for (path, texts) in &appends {
-        let content = append_full_texts(path, texts)?;
-        for t in texts {
-            if !content.contains(t.trim()) {
-                bail!(
-                    "zero-loss violation: the overflow of a task is not findable in {}",
-                    path.display()
-                );
-            }
-            paragraphs += 1;
-        }
-        docs_appended += 1;
-        new_docs.push((path.clone(), content));
-    }
-
-    // Commit phase: the roadmap and every touched doc, then the graph rebuild.
-    write_atomic(&road, &new_text)?;
-    for (path, content) in &new_docs {
-        write_atomic(path, content)?;
+    // Commit phase: every touched task file, then the graph rebuild.
+    for t in &changed {
+        tasks::save(cwd, t)?;
     }
     build_inner_quiet(cwd, schema)?;
     let (post_nodes, post_edges) = graph_counts(cwd)?;
 
     if !json {
         println!(
-            "roadmap trim apply: {tasks_trimmed} task cell(s) and {effects_trimmed} effect cell(s) trimmed; {paragraphs} paragraph(s) appended to {docs_appended} doc(s)"
+            "roadmap trim apply: {tasks_trimmed} title(s) and {effects_trimmed} effect(s) trimmed; overflow moved into task bodies"
         );
         println!("graph: {pre_nodes} -> {post_nodes} nodes, {pre_edges} -> {post_edges} edges");
     } else {
         let out = serde_json::json!({
             "tasks_trimmed": tasks_trimmed,
             "effects_trimmed": effects_trimmed,
-            "docs_appended": docs_appended,
-            "paragraphs_appended": paragraphs,
             "graph": {
                 "nodes_before": pre_nodes,
                 "nodes_after": post_nodes,
@@ -339,7 +257,7 @@ fn apply(cwd: &Path, schema: &Schema, json: bool) -> Result<i32> {
     }
     wstore::commit(
         cwd,
-        &format!("trim: {tasks_trimmed} task, {effects_trimmed} effect cells, {docs_appended} doc(s) appended"),
+        &format!("trim: {tasks_trimmed} title, {effects_trimmed} effect fields trimmed"),
     );
     Ok(0)
 }
@@ -354,21 +272,10 @@ mod tests {
         tmp
     }
 
-    fn write_doc(cwd: &Path, rel: &str, text: &str) {
-        let path = cwd.join(PLANNING_DIR).join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-
-    /// Seed a row through the low-level rewriters: the write-side limits on
-    /// `set task` would otherwise reject the oversized fixture effects.
-    fn seed_row(cwd: &Path, id: &str, title: &str, doc: &str, effect: &str) {
-        let road = cwd.join(".w1mer/ROADMAP.md");
-        let text = std::fs::read_to_string(&road).unwrap();
-        let section = roadmap::first_section(&text).unwrap();
-        let text = roadmap::insert_row(&text, id, title, doc, &section).unwrap();
-        let text = roadmap::set_row(&text, id, None, Some(effect), None, None).unwrap();
-        std::fs::write(&road, text).unwrap();
+    /// Seed a task through the low-level writer: the write-side limits on
+    /// `set task` would otherwise reject the oversized fixture.
+    fn seed(cwd: &Path, t: Task) {
+        tasks::save(cwd, &t).unwrap();
     }
 
     fn run_trim(cwd: &Path, check: bool, apply: bool) -> i32 {
@@ -385,106 +292,73 @@ mod tests {
     }
 
     #[test]
-    fn apply_cuts_tasks_to_the_first_sentence_and_moves_the_overflow() {
+    fn apply_cuts_titles_to_the_first_sentence_and_moves_the_overflow_to_body() {
         let tmp = scaffold();
         let cwd = tmp.path();
-        // Shape 1: a long task with acceptance criteria and a resolvable Doc.
-        write_doc(
-            cwd,
-            "detail/01.md",
-            "---\nid: '01'\ntask: '12'\nstate: active\ntitle: 卡片\nanchors: ''\nverified_at: ''\n---\n# 卡片\n",
-        );
         let long_tail =
             "验收标准是 B201 对应的失败消除，with 语义用例全绿。来源：勘察回报，属既有问题。";
-        seed_row(
+        seed(
             cwd,
-            "12",
-            &format!("修复 with 对象寄存器被覆写的问题。{long_tail}"),
-            "detail/01.md",
-            &format!("实测提升 5%。{}", "细".repeat(280)),
+            Task {
+                id: "12".into(),
+                state: "todo".into(),
+                section: "bug".into(),
+                defer: 0,
+                doc: "—".into(),
+                title: format!("修复 with 对象寄存器被覆写的问题。{long_tail}"),
+                effect: format!("实测提升 5%。{}", "细".repeat(280)),
+                body: String::new(),
+            },
         );
-        // Shape 2: no Doc — the full task text stays, the effect still trims.
-        seed_row(cwd, "99", &"无".repeat(100), "—", &"尾".repeat(300));
-        // A small row: nothing to do.
-        seed_row(cwd, "50", "小修", "detail/01.md", "");
-        // The hand-written shape without an Effect cell (raw_len < 5): the
-        // row ends at the Defer column.
-        let road = cwd.join(".w1mer/ROADMAP.md");
-        let mut text = std::fs::read_to_string(&road).unwrap();
-        let section = roadmap::first_section(&text).unwrap();
-        let marker = format!("<!-- w1mer:task:{section} -->");
-        text = text.replace(
-            &marker,
-            &format!(
-                "{marker}\n| 77 | 手写无effect格的行。{} | detail/01.md | todo | 0 |",
-                "补".repeat(90)
-            ),
+        // A task with an existing body: the overflow stacks under it.
+        seed(
+            cwd,
+            Task {
+                id: "13".into(),
+                state: "todo".into(),
+                section: "bug".into(),
+                defer: 0,
+                doc: "—".into(),
+                title: format!("{}。补充说明。", "无".repeat(90)),
+                effect: String::new(),
+                body: "既有正文".into(),
+            },
         );
-        std::fs::write(&road, text).unwrap();
 
         assert_eq!(run_trim(cwd, true, false), 1);
         run_trim(cwd, false, true);
 
-        let road = std::fs::read_to_string(cwd.join(".w1mer/ROADMAP.md")).unwrap();
-        // Task cut to the first sentence; the overflow moved to the doc.
-        assert!(
-            road.contains("| 12 | 修复 with 对象寄存器被覆写的问题。 | detail/01.md | todo | 0 |"),
-            "{road}"
-        );
-        assert!(!road.contains(long_tail), "{road}");
-        // Effect cut to the first sentence.
-        assert!(road.contains("实测提升 5%。"), "{road}");
-        assert!(!road.contains("细细细"), "{road}");
-        // No-Doc row: the task keeps its full text.
-        let row99 = road
-            .lines()
-            .find(|l| l.starts_with("| 99 |"))
-            .expect("row 99");
-        assert!(row99.contains(&"无".repeat(100)), "{row99}");
-        // The hand-written no-Effect-cell row trims too, keeping its shape.
-        assert!(
-            road.contains("| 77 | 手写无effect格的行。 | detail/01.md | todo | 0 |"),
-            "{road}"
-        );
-        assert!(!road.contains("补补补"), "{road}");
-
-        // The doc carries the section and the moved text verbatim.
-        let doc = std::fs::read_to_string(cwd.join(".w1mer/detail/01.md")).unwrap();
-        assert!(doc.contains(FULL_SECTION), "{doc}");
-        assert!(doc.contains(long_tail), "{doc}");
-        // A second apply is a no-op: the bytes stay put.
-        run_trim(cwd, false, true);
-        let doc2 = std::fs::read_to_string(cwd.join(".w1mer/detail/01.md")).unwrap();
-        assert_eq!(doc, doc2);
-
-        // The graph edge from the Doc cell survived the rewrite.
-        let graph: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(cwd.join(".w1mer/doc_graph.json")).unwrap(),
-        )
-        .unwrap();
-        let edges = graph["edges"].as_array().unwrap();
-        assert!(edges.iter().any(|e| e["via"] == "roadmap_doc"
-            && e["from"] == "doc:detail/01.md"
-            && e["to"] == "task:12"));
+        let t12 = tasks::load_one(cwd, "12").unwrap().unwrap();
+        assert_eq!(t12.title, "修复 with 对象寄存器被覆写的问题。");
+        assert!(t12.body.contains(long_tail), "{}", t12.body);
+        assert_eq!(t12.effect, "实测提升 5%。");
+        let t13 = tasks::load_one(cwd, "13").unwrap().unwrap();
+        // The title is one sentence capped at 80 chars: the first 80 of the
+        // 90 consecutive 无; the tail plus the second sentence moved to the body.
+        assert_eq!(t13.title, "无".repeat(80));
+        assert!(t13.body.contains("补充说明。"));
+        assert!(t13.body.contains(&"无".repeat(10)), "{}", t13.body);
+        assert!(t13.body.contains("既有正文"));
+        // A second apply is a no-op.
+        assert_eq!(run_trim(cwd, true, false), 0);
     }
 
     #[test]
-    fn check_counts_the_three_violations_per_row() {
+    fn check_counts_the_two_violations_per_task() {
         let tmp = scaffold();
         let cwd = tmp.path();
-        write_doc(
+        seed(
             cwd,
-            "detail/01.md",
-            "---\nid: '01'\ntask: '12'\nstate: active\ntitle: 卡片\nanchors: ''\nverified_at: ''\n---\n",
-        );
-        // Task over 80 (sentence itself runs over), effect over 240 (cell
-        // length; its first sentence is short), so the whole row is over 200.
-        seed_row(
-            cwd,
-            "12",
-            &format!("{}。{}", "长".repeat(90), "验".repeat(40)),
-            "detail/01.md",
-            &format!("短效。{}", "效".repeat(250)),
+            Task {
+                id: "12".into(),
+                state: "todo".into(),
+                section: "bug".into(),
+                defer: 0,
+                doc: "—".into(),
+                title: format!("{}。{}", "长".repeat(90), "验".repeat(40)),
+                effect: format!("短效。{}", "效".repeat(250)),
+                body: String::new(),
+            },
         );
         // The JSON path is the machine contract; assert on the exit code.
         let out = run(
@@ -498,9 +372,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out, 1);
-        let rows = std::fs::read_to_string(cwd.join(".w1mer/ROADMAP.md")).unwrap();
-        assert!(rows.contains(&"长".repeat(60)), "{rows}");
-        // After the migration the budget violations are gone.
         run_trim(cwd, false, true);
         let violations = check_scan(cwd).unwrap();
         assert!(violations.is_empty(), "{:?}", violations);

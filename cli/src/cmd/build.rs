@@ -2,14 +2,15 @@
 //!
 //! The series INDEX files are retired: humans read the archive through the
 //! CLI (`list`/`brief`/`show`), scripts read the graph. Nodes are tasks and
-//! documents; edges come from three sources:
+//! documents; edges come from four sources:
 //!
-//! - `roadmap_doc` — a ROADMAP row's `Doc` cell resolves to a document.
+//! - `roadmap_doc` — a task's `doc` field resolves to a document.
 //! - `frontmatter_task` — a document's frontmatter `task` field.
 //! - `body_ref` — a document's body mentions another document's path.
+//! - `task_parent` — the task tree's directory hierarchy (path prefix).
 //!
-//! `ROADMAP_ARCHIVE.md` and cold archives (tarballs) are not edge sources:
-//! only `ROADMAP.md` rows and the live series directories are scanned.
+//! `tasks_archive/` and cold archives (tarballs) are not edge sources:
+//! only the live `tasks/` tree and the live series directories are scanned.
 
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,7 @@ use std::sync::OnceLock;
 use super::series::{collect_files, doc_token_candidates};
 use crate::frontmatter;
 use crate::schema::Schema;
+use crate::tasks;
 use crate::util::{write_atomic, PLANNING_DIR};
 use crate::wstore;
 
@@ -98,17 +100,31 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, 
         }
     }
 
-    // Task nodes come from the live ROADMAP; a frontmatter `task` that names
-    // an absent row still gets a node so the edge resolves.
-    let road_text = std::fs::read_to_string(root.join("ROADMAP.md")).unwrap_or_default();
-    let rows = crate::roadmap::all_rows(&road_text);
-    let mut task_ids: BTreeSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+    // Task nodes come from the live task tree; a frontmatter `task` that
+    // names an absent task still gets a node so the edge resolves. The
+    // parent/child edges follow the directory hierarchy, not the dotted id.
+    let task_files = tasks::walk_files(&root.join(tasks::TASKS_DIR))?;
+    let all_tasks = tasks::load_all(cwd)?;
+    let mut task_ids: BTreeSet<String> = task_files.iter().map(|f| f.id.clone()).collect();
 
     let mut edges: BTreeSet<(String, String, String)> = BTreeSet::new();
 
-    // Edge source 1: ROADMAP `Doc` cells (archived rows are not a source).
-    for row in &rows {
-        let token = row.doc().split_whitespace().next().unwrap_or("");
+    // Edge source 0: the task tree's path hierarchy (archived trees are not
+    // a source).
+    for f in &task_files {
+        if let Some(parent) = &f.parent {
+            task_ids.insert(parent.clone());
+            edges.insert((
+                "task_parent".into(),
+                format!("task:{parent}"),
+                format!("task:{}", f.id),
+            ));
+        }
+    }
+
+    // Edge source 1: task `doc` fields (archived tasks are not a source).
+    for t in &all_tasks {
+        let token = t.doc.split_whitespace().next().unwrap_or("");
         if token.is_empty() || token == "—" || token == "-" {
             continue;
         }
@@ -125,7 +141,7 @@ fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, 
         else {
             continue;
         };
-        edges.insert(("roadmap_doc".into(), key, format!("task:{}", row.id)));
+        edges.insert(("roadmap_doc".into(), key, format!("task:{}", t.id)));
     }
 
     // Edge source 2: frontmatter `task`; edge source 3: doc paths in bodies.

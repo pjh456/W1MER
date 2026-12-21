@@ -1,14 +1,14 @@
 //! `w1mer orphans`: structurally dead documents.
 //!
 //! A document is an orphan when the doc graph has no path from it to an open
-//! task: every task it links to (frontmatter `task`, ROADMAP `Doc` cell) is
-//! closed, and no live document mentions it in its body. Orphans are the
+//! task: every task it links to (frontmatter `task`, a task's `doc` field)
+//! is closed, and no live document mentions it in its body. Orphans are the
 //! archive's structural garbage — the work they described is finished.
 //!
 //! Liveness is a fixed point over the graph: an open task makes the docs that
 //! point at it alive, and a `body_ref` edge makes both endpoints alive once
 //! either one is (a doc mentioned by a live doc is still being read). Task
-//! ids that name no ROADMAP row count as closed.
+//! ids that name no task file count as closed.
 //!
 //! `--archive` packs the orphans into `.w1mer/archive/gc_<date>.tar.zst`
 //! (verified readable before anything is deleted) and removes them from the
@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use super::build::{build_inner_quiet, GRAPH_NAME};
 use crate::schema::Schema;
+use crate::tasks;
 use crate::util::{today_iso, PLANNING_DIR};
 use crate::wstore;
 
@@ -116,7 +117,7 @@ pub fn orphans_on_disk(cwd: &Path, schema: &Schema) -> Vec<OrphanDoc> {
     compute(cwd, schema).unwrap_or_default()
 }
 
-/// The orphan computation: graph on disk + ROADMAP openness.
+/// The orphan computation: graph on disk + task-tree openness.
 pub fn compute(cwd: &Path, schema: &Schema) -> Result<Vec<OrphanDoc>> {
     let path = cwd.join(PLANNING_DIR).join(GRAPH_NAME);
     let text = std::fs::read_to_string(&path)
@@ -145,19 +146,18 @@ pub fn compute(cwd: &Path, schema: &Schema) -> Result<Vec<OrphanDoc>> {
         );
     }
 
-    // Open tasks come from the live ROADMAP; a graph task node that names no
-    // row (a frontmatter ghost) counts as closed.
+    // Open tasks come from the live task tree; a graph task node that names
+    // no task (a frontmatter ghost) counts as closed.
     let open_states = schema
         .types
         .get("task")
         .map(|t| t.open_states.as_slice())
         .unwrap_or(&[]);
-    let road =
-        std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md")).unwrap_or_default();
-    let open: BTreeSet<String> = crate::roadmap::all_rows(&road)
+    let open: BTreeSet<String> = tasks::load_all(cwd)
+        .unwrap_or_default()
         .into_iter()
-        .filter(|r| r.is_open_in(open_states))
-        .map(|r| r.id)
+        .filter(|t| t.is_open_in(open_states))
+        .map(|t| t.id)
         .collect();
 
     // Liveness seed: a doc with a direct edge to an open task.

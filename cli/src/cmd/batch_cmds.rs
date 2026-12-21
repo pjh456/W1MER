@@ -236,20 +236,20 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     if base == head {
         eprintln!("warning: no commits in this batch (end == base); was the work committed?");
     }
-    let roadmap_status = crate::cmd::roadmap_cmds::task_status(cwd, args.task);
+    let task_status = crate::cmd::roadmap_cmds::task_status(cwd, args.task);
     let task_def = schema.types.get("task");
     let still_open = |s: &str| {
         task_def
             .map(|t| t.is_open_state(s))
             .unwrap_or(matches!(s, "todo" | "issue"))
     };
-    match roadmap_status.as_deref() {
+    match task_status.as_deref() {
         Some(s) if still_open(s) => eprintln!(
-            "warning: task {} is still `{s}` in ROADMAP.md; run `w1mer set task {} --state done --effect \"...\"`",
+            "warning: task {} is still `{s}` in tasks/; run `w1mer set task {} --state done --effect \"...\"`",
             args.task, args.task
         ),
         None => eprintln!(
-            "warning: task {} has no ROADMAP row; register the outcome or close its parent",
+            "warning: task {} has no task file in tasks/; register the outcome or close its parent",
             args.task
         ),
         _ => {}

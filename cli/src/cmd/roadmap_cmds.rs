@@ -1,27 +1,30 @@
-//! Roadmap commands: `set task`, `defer`, `re-rank`, and the task `list` view.
+//! Task commands over `.w1mer/tasks/`: `set task`, `defer`, `re-rank`, and
+//! the task `list` view.
+//!
+//! Every task is a directory with a `task.toml` (see the `tasks` module);
+//! a state change rewrites only the task files it actually touches. The
+//! nested-repo commit message keeps the `<verb>: <object> <change>` form.
 
 use anyhow::{bail, Result};
 use std::path::Path;
 
 use crate::schema::Schema;
-use crate::util::{write_atomic, PLANNING_DIR};
+use crate::tasks::{self, Task};
 use crate::wstore;
 
-/// The Effect cell holds the first-sentence conclusion only; the full data
-/// belongs in the row's Doc document. Same budget as `roadmap trim`.
-const EFFECT_MAX_CHARS: usize = 240;
+/// The Effect field holds the first-sentence conclusion only; the full data
+/// belongs in the task's Doc document or body. Same budget as `roadmap trim`.
+pub const EFFECT_MAX_CHARS: usize = 240;
+/// Title budget: one conclusion-style line (same as `new` and `trim`).
+pub const TITLE_MAX_CHARS: usize = 80;
 
 pub fn roadmap_path(cwd: &Path) -> std::path::PathBuf {
-    cwd.join(PLANNING_DIR).join("ROADMAP.md")
+    cwd.join(crate::util::PLANNING_DIR).join("ROADMAP.md")
 }
 
-/// Current ROADMAP status of one task row, if it exists.
+/// Current state of one task (live tree first, archive as fallback).
 pub fn task_status(cwd: &Path, id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(roadmap_path(cwd)).ok()?;
-    crate::roadmap::all_rows(&text)
-        .into_iter()
-        .find(|r| r.id == id)
-        .map(|r| r.status().to_string())
+    tasks::load_one(cwd, id).ok().flatten().map(|t| t.state)
 }
 
 fn task_open_states(schema: &Schema) -> &[String] {
@@ -29,14 +32,6 @@ fn task_open_states(schema: &Schema) -> &[String] {
         .types
         .get("task")
         .map(|t| t.open_states.as_slice())
-        .unwrap_or(&[])
-}
-
-fn task_closed_states(schema: &Schema) -> &[String] {
-    schema
-        .types
-        .get("task")
-        .map(|t| t.closed_states.as_slice())
         .unwrap_or(&[])
 }
 
@@ -54,108 +49,111 @@ pub struct SetTaskArgs<'a> {
 
 /// Close every ancestor whose whole subtree has just become finished.
 ///
-/// Rule (same as the roadmap-surgery plan): a parent closes as `reviewed` when
-/// every descendant is `reviewed`, otherwise as `done`. The walk continues
-/// upward so nested epics collapse in one call. Ancestors with any open
-/// descendant stop the walk. Returns the new text plus what was closed.
+/// Rule: a parent closes as `reviewed` when every descendant is
+/// `reviewed`, otherwise as `done`. The walk continues upward so nested
+/// epics collapse in one call. Ancestors with any open descendant stop the
+/// walk. Mutates the loaded task list in place; the caller saves the files
+/// of the returned ids.
 pub fn auto_close_ancestors(
-    text: &str,
+    tasks: &mut [Task],
     id: &str,
     zh: bool,
     open_states: &[String],
-) -> Result<(String, Vec<(String, String)>)> {
-    let mut text = text.to_string();
+) -> Vec<(String, String)> {
     let mut closed = Vec::new();
     let mut current = id.to_string();
     while let Some((parent, _)) = current.rsplit_once('.') {
         let parent = parent.to_string();
-        let rows = crate::roadmap::all_rows(&text);
-        let Some(parent_row) = rows.iter().find(|r| r.id == parent) else {
+        let Some(idx) = tasks.iter().position(|t| t.id == parent) else {
             // A skipped level must not stop the walk: an existing grandparent
             // may still need closing.
             current = parent;
             continue;
         };
-        if !parent_row.is_open_in(open_states) {
+        if !tasks[idx].is_open_in(open_states) {
             current = parent;
             continue;
         }
         let prefix = format!("{parent}.");
-        let descendants: Vec<&crate::roadmap::TaskRow> =
-            rows.iter().filter(|r| r.id.starts_with(&prefix)).collect();
-        if descendants.is_empty() || descendants.iter().any(|r| r.is_open_in(open_states)) {
+        let has_desc = tasks.iter().any(|t| t.id.starts_with(&prefix));
+        let any_open = tasks
+            .iter()
+            .any(|t| t.id.starts_with(&prefix) && t.is_open_in(open_states));
+        if !has_desc || any_open {
             break;
         }
-        let all_reviewed = descendants.iter().all(|r| r.status() == "reviewed");
+        let all_reviewed = tasks
+            .iter()
+            .filter(|t| t.id.starts_with(&prefix))
+            .all(|t| t.state == "reviewed");
         let state = if all_reviewed { "reviewed" } else { "done" };
-        let effect = parent_row.cells[4].clone();
         let note = if zh {
             "子任务全部关闭，自动收尾"
         } else {
             "all subtasks closed; auto-closed"
         };
-        let effect = if effect.is_empty() {
+        let p = &mut tasks[idx];
+        let effect = if p.effect.is_empty() {
             note.to_string()
-        } else if effect.contains(note) {
-            effect
+        } else if p.effect.contains(note) {
+            p.effect.clone()
         } else {
-            format!("{effect}；{note}")
+            format!("{}；{note}", p.effect)
         };
-        text = crate::roadmap::set_row(&text, &parent, Some(state), Some(&effect), None, None)?;
+        p.state = state.to_string();
+        p.effect = effect;
         closed.push((parent.clone(), state.to_string()));
         current = parent;
     }
-    Ok((text, closed))
+    closed
 }
 
 /// Reopen every closed ancestor when a descendant becomes active again.
 ///
 /// Keeps the invariant "a closed parent has no open descendants" true from
-/// both directions; otherwise a reviewer moving a child to `issue` silently
-/// leaves the ledger inconsistent (and `doctor` complains later).
+/// both directions. Mutates the loaded task list in place; the caller saves
+/// the files of the returned ids.
 pub fn auto_reopen_ancestors(
-    text: &str,
+    tasks: &mut [Task],
     id: &str,
     zh: bool,
     open_states: &[String],
-) -> Result<(String, Vec<String>)> {
-    let mut text = text.to_string();
+) -> Vec<String> {
     let mut reopened = Vec::new();
     let mut current = id.to_string();
     while let Some((parent, _)) = current.rsplit_once('.') {
         let parent = parent.to_string();
-        let rows = crate::roadmap::all_rows(&text);
-        let Some(row) = rows.iter().find(|r| r.id == parent) else {
-            // Ids may skip a level (a parent row was archived or never
-            // created); keep walking to the next ancestor instead of
-            // abandoning the whole chain.
+        let Some(idx) = tasks.iter().position(|t| t.id == parent) else {
+            // Ids may skip a level (a parent was archived or never
+            // created); keep walking to the next ancestor.
             current = parent;
             continue;
         };
-        if row.is_open_in(open_states) {
+        if tasks[idx].is_open_in(open_states) {
             // An already-open ancestor must not stop the walk: a closed
             // grandparent above it is still inconsistent.
             current = parent;
             continue;
         }
-        let effect = row.cells[4].clone();
         let note = if zh {
             "子项重新打开，父项随动恢复"
         } else {
             "descendant reopened; parent reopened"
         };
-        let effect = if effect.is_empty() {
+        let p = &mut tasks[idx];
+        let effect = if p.effect.is_empty() {
             note.to_string()
-        } else if effect.contains(note) {
-            effect
+        } else if p.effect.contains(note) {
+            p.effect.clone()
         } else {
-            format!("{effect}；{note}")
+            format!("{}；{note}", p.effect)
         };
-        text = crate::roadmap::set_row(&text, &parent, Some("todo"), Some(&effect), None, None)?;
+        p.state = "todo".to_string();
+        p.effect = effect;
         reopened.push(parent.clone());
         current = parent;
     }
-    Ok((text, reopened))
+    reopened
 }
 
 pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Result<()> {
@@ -168,13 +166,19 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             );
         }
     }
+    if let Some(title) = args.title {
+        let n = title.chars().count();
+        if n > TITLE_MAX_CHARS {
+            bail!("title is {n} chars (max {TITLE_MAX_CHARS})");
+        }
+    }
     if args.state.is_none()
         && args.effect.is_none()
         && args.doc.is_none()
         && !args.register_if_missing
         && args.section.is_none()
     {
-        bail!("provide --state, --effect, --section, and/or --register-if-missing for task rows");
+        bail!("provide --state, --effect, --section, and/or --register-if-missing for tasks");
     }
     let tdef = schema.type_def("task")?;
     if let Some(state) = args.state {
@@ -182,24 +186,20 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             bail!("state '{state}' not in [{}]", tdef.states.join(", "));
         }
     }
-    let road = roadmap_path(cwd);
-    if !road.exists() {
-        bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
-    }
     let _guard = crate::state::lock(cwd)?;
-    let mut text = std::fs::read_to_string(&road)?;
+    let mut all = tasks::load_all(cwd)?;
 
     // The pre-change state names the move in the nested repo's commit message.
-    let old_state = task_status(cwd, args.id);
+    let old_state = all
+        .iter()
+        .find(|t| t.id == args.id)
+        .map(|t| t.state.clone());
 
-    let exists = crate::roadmap::task_ids(&text).contains(&args.id.to_string());
-    if !exists {
+    if !all.iter().any(|t| t.id == args.id) {
         if !args.register_if_missing {
-            bail!("task {} not found in ROADMAP.md", args.id);
+            bail!("task {} not found in tasks/", args.id);
         }
-        if !crate::roadmap::task_ids(&text).is_empty()
-            && !args.id.chars().all(|c| c.is_ascii_digit() || c == '.')
-        {
+        if !all.is_empty() && !args.id.chars().all(|c| c.is_ascii_digit() || c == '.') {
             bail!(
                 "task id '{}' is not a valid hierarchical id (e.g. 05, 05.1)",
                 args.id
@@ -209,72 +209,71 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
             .section
             .map(str::to_string)
             .or_else(|| schema.default_str("set", "section"))
-            .or_else(|| crate::roadmap::first_section(&text))
+            .or_else(|| tasks::section_order(cwd).into_iter().next())
             .unwrap_or_else(|| "perf".to_string());
         let title = args
             .title
             .map(str::to_string)
             .unwrap_or_else(|| format!("task {}", args.id));
-        let doc = args.doc.unwrap_or("—");
-        text = crate::roadmap::insert_row(&text, args.id, &title, doc, &section)?;
-        println!("registered task {} in ROADMAP.md  [{section}]", args.id);
+        let task = Task::new(args.id, &section, &title, args.doc.unwrap_or("—"));
+        tasks::save(cwd, &task)?;
+        all.push(task);
+        all.sort_by_key(|t| crate::roadmap::id_key(&t.id));
+        println!("registered task {} in tasks/  [{section}]", args.id);
     }
 
-    // `roadmap::set_row` is pure domain logic; the CLI reports the move here.
-    let old_section = if args.section.is_some() {
-        crate::roadmap::row_section(&text, args.id)
-    } else {
-        None
-    };
-    text = crate::roadmap::set_row(
-        &text,
-        args.id,
-        args.state,
-        args.effect,
-        args.section,
-        args.doc,
-    )?;
-    if let (Some(target), Some(old)) = (args.section, old_section.as_deref()) {
-        if old != target {
-            println!("task {}: moved {old} -> {target}", args.id);
+    let idx = all.iter().position(|t| t.id == args.id).unwrap();
+    let old_section = all[idx].section.clone();
+    if let Some(s) = args.state {
+        all[idx].state = s.to_string();
+    }
+    if let Some(e) = args.effect {
+        all[idx].effect = e.to_string();
+    }
+    if let Some(d) = args.doc {
+        all[idx].doc = d.to_string();
+    }
+    if let Some(s) = args.section {
+        if s != old_section {
+            all[idx].section = s.to_string();
+            tasks::ensure_section(cwd, s);
         }
     }
+    let moved_section = args.section.is_some() && args.section != Some(old_section.as_str());
+    tasks::save(cwd, &all[idx])?;
+    let (new_state, new_effect) = (all[idx].state.clone(), all[idx].effect.clone());
 
-    let mut auto_closed = Vec::new();
-    let now_closed = crate::roadmap::all_rows(&text)
-        .into_iter()
-        .find(|r| r.id == args.id)
-        .map(|r| tdef.is_closed_state(r.status()))
-        .unwrap_or(false);
     if args.auto_close {
-        if now_closed {
-            let (next, closed) =
-                auto_close_ancestors(&text, args.id, schema.zh(), &tdef.open_states)?;
-            text = next;
-            auto_closed = closed;
+        if tdef.is_closed_state(&new_state) {
+            let auto_closed =
+                auto_close_ancestors(&mut all, args.id, schema.zh(), &tdef.open_states);
+            for (id, state) in &auto_closed {
+                println!("auto-closed {id} -> {state} (all descendants closed)");
+                if let Some(t) = all.iter().find(|t| &t.id == id) {
+                    tasks::save(cwd, t)?;
+                }
+            }
         } else {
-            let (next, reopened) =
-                auto_reopen_ancestors(&text, args.id, schema.zh(), &tdef.open_states)?;
-            text = next;
+            let reopened = auto_reopen_ancestors(&mut all, args.id, schema.zh(), &tdef.open_states);
             for id in &reopened {
                 println!("reopened {id} -> todo (a descendant is active again)");
+                if let Some(t) = all.iter().find(|t| t.id == *id) {
+                    tasks::save(cwd, t)?;
+                }
             }
         }
     }
 
-    write_atomic(&road, &text)?;
-    for (id, state) in &auto_closed {
-        println!("auto-closed {id} -> {state} (all descendants closed)");
+    if moved_section {
+        println!(
+            "task {}: moved {} -> {}",
+            args.id,
+            old_section,
+            args.section.unwrap()
+        );
     }
+    println!("task {}: state={new_state} effect={new_effect}", args.id);
 
-    let cells = crate::roadmap::all_rows(&text)
-        .into_iter()
-        .find(|r| r.id == args.id)
-        .map(|r| r.cells)
-        .unwrap_or_default();
-    if cells.len() == 5 {
-        println!("task {}: state={} effect={}", args.id, cells[2], cells[4]);
-    }
     let change = match (args.state, args.section) {
         (Some(new_state), _) => format!("{}→{}", old_state.as_deref().unwrap_or("none"), new_state),
         (None, Some(sec)) => format!("section→{sec}"),
@@ -287,70 +286,82 @@ pub fn run_set_task(cwd: &Path, schema: &Schema, args: &SetTaskArgs<'_>) -> Resu
 }
 
 pub fn run_defer(cwd: &Path, id: &str) -> Result<()> {
-    let road = roadmap_path(cwd);
-    if !road.exists() {
-        bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
-    }
     let _guard = crate::state::lock(cwd)?;
-    let text = std::fs::read_to_string(&road)?;
-    let (text, n) = crate::roadmap::defer_row(&text, id)?;
-    write_atomic(&road, &text)?;
+    let mut task = tasks::load_one(cwd, id)?
+        .ok_or_else(|| anyhow::anyhow!("task {id} not found in tasks/"))?;
+    task.defer += 1;
+    let n = task.defer;
+    tasks::save(cwd, &task)?;
     println!("task {id}: defer -> {n}");
     wstore::commit(cwd, &format!("defer: {id} →{n}"));
     Ok(())
 }
 
+/// Re-rank on the task tree: the display order is computed (open by defer
+/// desc, closed sink), so the only persistent part is resetting the defer
+/// counter of closed tasks — a closed task is no longer competing for a slot.
 pub fn run_re_rank(cwd: &Path, schema: &Schema) -> Result<()> {
-    let road = roadmap_path(cwd);
-    if !road.exists() {
-        bail!(".w1mer/ROADMAP.md missing (run 'w1mer init')");
-    }
     let _guard = crate::state::lock(cwd)?;
-    let text = std::fs::read_to_string(&road)?;
-    let (text, moves) = crate::roadmap::re_rank_with_states(
-        &text,
-        task_open_states(schema),
-        task_closed_states(schema),
-    );
-    write_atomic(&road, &text)?;
-    let moved = moves.len();
-    if moves.is_empty() {
-        println!("no changes");
-    } else {
-        for (section, order) in moves {
-            println!("{section}: {}", order.join(", "));
+    let tdef = schema.type_def("task")?;
+    let all = tasks::load_all(cwd)?;
+    let mut reset = 0usize;
+    for mut t in all {
+        if tdef.is_closed_state(&t.state) && t.defer != 0 {
+            t.defer = 0;
+            tasks::save(cwd, &t)?;
+            reset += 1;
         }
     }
-    wstore::commit(cwd, &format!("re-rank: {moved} section(s) reordered"));
+    if reset == 0 {
+        println!("no changes");
+    } else {
+        println!("re-rank: reset defer on {reset} closed task(s)");
+        wstore::commit(
+            cwd,
+            &format!("re-rank: reset defer on {reset} closed task(s)"),
+        );
+    }
     Ok(())
 }
 
-/// `--all` or any of the four state flags; default `todo` + `issue`.
+/// `--all` or any of the state flags; default `todo` + `issue`. `--all`
+/// covers every state the schema declares, so custom states appear too.
 pub fn shown_states(
+    schema: &Schema,
     all: bool,
     todo: bool,
     done: bool,
     issue: bool,
     reviewed: bool,
-) -> Vec<&'static str> {
+) -> Vec<String> {
     if all {
-        return vec!["todo", "done", "reviewed", "issue"];
+        return schema
+            .types
+            .get("task")
+            .map(|t| t.states.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                vec![
+                    "todo".to_string(),
+                    "done".to_string(),
+                    "reviewed".to_string(),
+                    "issue".to_string(),
+                ]
+            });
     }
-    let mut out = Vec::new();
-    if todo {
-        out.push("todo");
-    }
-    if done {
-        out.push("done");
-    }
-    if issue {
-        out.push("issue");
-    }
-    if reviewed {
-        out.push("reviewed");
+    let mut out: Vec<String> = Vec::new();
+    for (flag, name) in [
+        (todo, "todo"),
+        (done, "done"),
+        (issue, "issue"),
+        (reviewed, "reviewed"),
+    ] {
+        if flag {
+            out.push(name.to_string());
+        }
     }
     if out.is_empty() {
-        out = vec!["todo", "issue"];
+        out = vec!["todo".to_string(), "issue".to_string()];
     }
     out
 }
@@ -364,42 +375,42 @@ pub fn shown_states(
 pub fn print_tasks(
     cwd: &Path,
     schema: &Schema,
-    shown: &[&str],
+    shown: &[String],
     include_frozen: bool,
     full: bool,
 ) -> Result<()> {
-    let road = roadmap_path(cwd);
-    if !road.exists() {
+    let all = tasks::load_all(cwd)?;
+    if all.is_empty() {
         return Ok(());
     }
-    let text = std::fs::read_to_string(&road)?;
-    let rows = crate::roadmap::ordered_rows(
-        &text,
+    let open_states = task_open_states(schema);
+    let rows = tasks::ordered(
+        all,
         include_frozen,
         &schema.frozen_sections,
-        task_open_states(schema),
+        open_states,
+        &tasks::section_order(cwd),
     );
-    let rows: Vec<_> = rows
+    let rows: Vec<Task> = rows
         .into_iter()
-        .filter(|r| shown.contains(&r.status()))
+        .filter(|t| shown.iter().any(|s| s == &t.state))
         .collect();
     if rows.is_empty() {
         return Ok(());
     }
     println!("\n[task]");
-    let open_states = task_open_states(schema);
     let mut starred = false;
-    for row in rows {
-        let star = full && !starred && row.is_open_in(open_states);
+    for t in &rows {
+        let star = full && !starred && t.is_open_in(open_states);
         if star {
             starred = true;
         }
-        println!("{}", task_line(&row, full, star));
+        println!("{}", task_line(t, full, star));
     }
     Ok(())
 }
 
-/// One `list` line for a task row.
+/// One `list` line for a task.
 ///
 /// Steps:
 ///
@@ -408,86 +419,90 @@ pub fn print_tasks(
 ///   row is noise;
 /// - full view: star marker, id, state, the defer column on every row and
 ///   the untruncated title.
-fn task_line(row: &crate::roadmap::TaskRow, full: bool, star: bool) -> String {
+fn task_line(t: &Task, full: bool, star: bool) -> String {
     if !full {
         let line = format!(
             "  {:<8} {:<10} {}",
-            row.id,
-            row.status(),
-            crate::util::truncate_chars(row.title(), 60)
+            t.id,
+            t.state,
+            crate::util::truncate_chars(&t.title, 60)
         );
-        if row.defer() == 0 {
+        if t.defer == 0 {
             line
         } else {
-            format!("{line}  defer={}", row.defer())
+            format!("{line}  defer={}", t.defer)
         }
     } else {
         format!(
             "  {:<2} {:<8} {:<10} defer={:<2} {}",
             if star { "*" } else { "" },
-            row.id,
-            row.status(),
-            row.defer(),
-            row.title()
+            t.id,
+            t.state,
+            t.defer,
+            t.title
         )
     }
 }
 
-/// Open task rows that are leaves (no open descendants).
+/// Open tasks that are leaves (no open descendants).
 ///
-/// An epic row with open children must not be dispatched to an implementer:
+/// An epic with open children must not be dispatched to an implementer:
 /// the children are the actual units of work. `next` picks from this list;
 /// `list` still shows every row so the epic stays visible.
-pub fn open_leaves(cwd: &Path, schema: &Schema) -> Result<Vec<crate::roadmap::TaskRow>> {
-    let road = roadmap_path(cwd);
-    if !road.exists() {
-        return Ok(Vec::new());
-    }
-    let text = std::fs::read_to_string(&road)?;
+pub fn open_leaves(cwd: &Path, schema: &Schema) -> Result<Vec<Task>> {
+    let all = tasks::load_all(cwd)?;
     let open_states = task_open_states(schema);
-    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections, open_states);
+    let rows = tasks::ordered(
+        all,
+        false,
+        &schema.frozen_sections,
+        open_states,
+        &tasks::section_order(cwd),
+    );
     let open_ids: Vec<String> = rows
         .iter()
-        .filter(|r| r.is_open_in(open_states))
-        .map(|r| r.id.clone())
+        .filter(|t| t.is_open_in(open_states))
+        .map(|t| t.id.clone())
         .collect();
     Ok(rows
         .into_iter()
-        .filter(|r| r.is_open_in(open_states))
-        .filter(|r| {
-            let prefix = format!("{}.", r.id);
+        .filter(|t| t.is_open_in(open_states))
+        .filter(|t| {
+            let prefix = format!("{}.", t.id);
             !open_ids.iter().any(|id| id.starts_with(&prefix))
         })
         .collect())
 }
 
 /// Top schedulable task (open leaf), if any.
-pub fn top_pick(cwd: &Path, schema: &Schema) -> Result<Option<crate::roadmap::TaskRow>> {
+pub fn top_pick(cwd: &Path, schema: &Schema) -> Result<Option<Task>> {
     Ok(open_leaves(cwd, schema)?.into_iter().next())
 }
 
 /// The `n`-th schedulable task (open leaf), skipping the first.
-pub fn nth_open(cwd: &Path, schema: &Schema, n: usize) -> Result<Option<crate::roadmap::TaskRow>> {
+pub fn nth_open(cwd: &Path, schema: &Schema, n: usize) -> Result<Option<Task>> {
     Ok(open_leaves(cwd, schema)?.into_iter().nth(n))
 }
 
-/// Open epic rows (they have open descendants) that the scheduler skipped.
+/// Open epics (they have open descendants) that the scheduler skipped.
 pub fn open_epics(cwd: &Path, schema: &Schema) -> Result<Vec<String>> {
-    let road = roadmap_path(cwd);
-    let Ok(text) = std::fs::read_to_string(road) else {
-        return Ok(Vec::new());
-    };
+    let all = tasks::load_all(cwd)?;
     let open_states = task_open_states(schema);
-    let rows = crate::roadmap::ordered_rows(&text, false, &schema.frozen_sections, open_states);
-    let open: Vec<&crate::roadmap::TaskRow> =
-        rows.iter().filter(|r| r.is_open_in(open_states)).collect();
+    let rows = tasks::ordered(
+        all,
+        false,
+        &schema.frozen_sections,
+        open_states,
+        &tasks::section_order(cwd),
+    );
+    let open: Vec<&Task> = rows.iter().filter(|t| t.is_open_in(open_states)).collect();
     Ok(open
         .iter()
-        .filter(|r| {
-            let prefix = format!("{}.", r.id);
+        .filter(|t| {
+            let prefix = format!("{}.", t.id);
             open.iter().any(|o| o.id.starts_with(&prefix))
         })
-        .map(|r| r.id.clone())
+        .map(|t| t.id.clone())
         .collect())
 }
 
@@ -515,51 +530,74 @@ mod tests {
         }
     }
 
-    fn row_with_defer(id: &str, defer: &str) -> crate::roadmap::TaskRow {
-        crate::roadmap::TaskRow {
-            section: "perf".into(),
-            id: id.into(),
-            cells: vec![
-                "任务标题".into(),
-                "—".into(),
-                "todo".into(),
-                defer.into(),
-                String::new(),
-            ],
-            raw_len: 5,
+    fn register(cwd: &Path, id: &str, title: &str) {
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id,
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some(title),
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+    }
+
+    fn snapshot_tree(cwd: &Path) -> std::collections::BTreeMap<String, String> {
+        let root = cwd.join(".w1mer/tasks");
+        let mut out = std::collections::BTreeMap::new();
+        fn walk(
+            dir: &std::path::Path,
+            root: &std::path::Path,
+            out: &mut std::collections::BTreeMap<String, String>,
+        ) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(&p, root, out);
+                } else {
+                    let rel = p.strip_prefix(root).unwrap().to_string_lossy().to_string();
+                    out.insert(rel, std::fs::read_to_string(&p).unwrap());
+                }
+            }
         }
+        if root.is_dir() {
+            walk(&root, &root, &mut out);
+        }
+        out
     }
 
     #[test]
     fn default_list_hides_zero_defer_and_shows_nonzero() {
-        let zero = task_line(&row_with_defer("01", "0"), false, false);
+        let t = |defer: i64| Task {
+            id: "01".into(),
+            state: "todo".into(),
+            section: "perf".into(),
+            defer,
+            doc: "—".into(),
+            title: "任务标题".into(),
+            effect: String::new(),
+            body: String::new(),
+        };
+        let zero = task_line(&t(0), false, false);
         assert!(!zero.contains("defer"), "{zero}");
-        let one = task_line(&row_with_defer("02", "1"), false, false);
+        let one = task_line(&t(1), false, false);
         assert!(one.contains("defer=1"), "{one}");
         // --full keeps the defer column on every row.
-        assert!(task_line(&row_with_defer("01", "0"), true, false).contains("defer=0"));
-        assert!(task_line(&row_with_defer("02", "1"), true, false).contains("defer=1"));
+        assert!(task_line(&t(0), true, false).contains("defer=0"));
+        assert!(task_line(&t(1), true, false).contains("defer=1"));
     }
 
     #[test]
     fn effect_over_240_is_rejected_and_the_limit_passes() {
         let tmp = scaffold();
         let cwd = tmp.path();
-        run_set_task(
-            cwd,
-            &Schema::load(cwd).unwrap(),
-            &SetTaskArgs {
-                id: "01",
-                state: None,
-                effect: None,
-                section: None,
-                register_if_missing: true,
-                title: Some("测试任务"),
-                doc: None,
-                auto_close: false,
-            },
-        )
-        .unwrap();
+        register(cwd, "01", "测试任务");
         let long = "效".repeat(241);
         let err = run_set_task(
             cwd,
@@ -570,7 +608,86 @@ mod tests {
         assert!(err.to_string().contains("数据写进 Doc 文档"), "{err}");
         let ok = "效".repeat(240);
         run_set_task(cwd, &Schema::load(cwd).unwrap(), &set_args("01", Some(&ok))).unwrap();
-        let text = std::fs::read_to_string(roadmap_path(cwd)).unwrap();
-        assert!(text.contains(&ok), "{text}");
+        let task = tasks::load_one(cwd, "01").unwrap().unwrap();
+        assert_eq!(task.effect, ok);
+    }
+
+    #[test]
+    fn set_state_touches_only_the_one_task_file() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        register(cwd, "01", "甲");
+        register(cwd, "02", "乙");
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "02",
+                state: Some("done"),
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+        let before = snapshot_tree(cwd);
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "01",
+                state: Some("done"),
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+        let after = snapshot_tree(cwd);
+        assert_eq!(after.len(), before.len());
+        let changed: Vec<&String> = before
+            .iter()
+            .filter(|(k, v)| after.get(*k) != Some(v))
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(changed, vec!["01/task.toml"], "only one file may change");
+    }
+
+    #[test]
+    fn nested_ids_land_in_nested_directories_and_evidence_survives() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        register(cwd, "204", "父");
+        register(cwd, "204.1.1", "孙");
+        assert!(cwd.join(".w1mer/tasks/204/task.toml").is_file());
+        assert!(cwd.join(".w1mer/tasks/204/1/1/task.toml").is_file());
+        // A sidecar evidence/ dir is the protocol's; the CLI never touches it.
+        let probe = cwd.join(".w1mer/tasks/204/evidence/probe.txt");
+        std::fs::create_dir_all(probe.parent().unwrap()).unwrap();
+        std::fs::write(&probe, "probe output").unwrap();
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "204",
+                state: Some("issue"),
+                effect: None,
+                section: None,
+                register_if_missing: false,
+                title: None,
+                doc: None,
+                auto_close: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&probe).unwrap(), "probe output");
+        let t = tasks::load_one(cwd, "204.1.1").unwrap().unwrap();
+        assert_eq!(t.state, "todo");
     }
 }

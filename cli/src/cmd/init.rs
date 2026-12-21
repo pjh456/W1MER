@@ -76,6 +76,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         run(tmp.path()).unwrap();
         assert!(tmp.path().join(".w1mer/ROADMAP.md").exists());
+        assert!(tmp.path().join(".w1mer/tasks/.gitkeep").exists());
         assert!(tmp.path().join(".w1mer/schema.yaml").exists());
         assert!(tmp.path().join(".w1mer/codebase/INDEX.md").exists());
         let name = tmp.path().file_name().unwrap().to_str().unwrap();
