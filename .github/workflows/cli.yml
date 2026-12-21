@@ -5,17 +5,27 @@ on:
     branches: [main]
     paths:
       - "cli/**"
+      - "w1mer/SKILL.md"
+      - "w1mer/references/**"
       - "w1mer/roles/**"
       - "w1mer/hosts/**"
+      - "w1mer/templates/**"
       - "w1mer/scripts/gen_hosts.py"
+      - "README.md"
+      - "docs/**"
       - "scripts/**"
       - ".github/workflows/cli.yml"
   pull_request:
     paths:
       - "cli/**"
+      - "w1mer/SKILL.md"
+      - "w1mer/references/**"
       - "w1mer/roles/**"
       - "w1mer/hosts/**"
+      - "w1mer/templates/**"
       - "w1mer/scripts/gen_hosts.py"
+      - "README.md"
+      - "docs/**"
       - "scripts/**"
       - ".github/workflows/cli.yml"
 
@@ -35,6 +45,8 @@ jobs:
         run: python3 w1mer/scripts/gen_hosts.py --check
       - name: Skill docs vs permission rules
         run: python3 scripts/check_skill_perms.py
+      - name: Skill docs / README / template drift
+        run: python3 scripts/check_docs_drift.py
 
   fmt:
     runs-on: ubuntu-latest
