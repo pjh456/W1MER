@@ -34,7 +34,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 
 ```
 init | install | doctor | build | sync | archive | artifact-init | mcp
-new | adopt | set | list | defer | re-rank
+new | adopt | set | list | defer | re-rank | retitle
 batch-start | batch-end | ensure | role-join | status | next | brief
 show | commits | snapshot | cargo | gate | require
 ```
@@ -63,6 +63,7 @@ Everything the Python CLI did, plus:
 | `list/show/commits --json` | Machine-readable views for orchestrators, editor plugins and CI. `list` returns tasks + typed entries; `show --files` returns add/delete counts; `commits` returns hash/subject. |
 | `list --full / --id <id>` | Read-budget guard for long ROADMAPs: the default task line is `id state <60-char title>`; `--full` restores the old view (star marker, defer column, untruncated titles); `--id <id>` prints one full row (title, doc, state, defer, effect), archived rows included. `--json` and the state filters are unchanged. |
 | `build` doc graph | Rewrites `.w1mer/doc_graph.json`: nodes are tasks and documents, edges come from ROADMAP `Doc` cells (`roadmap_doc`), frontmatter `task` (`frontmatter_task`) and doc-to-doc mentions (`body_ref`). The series INDEX files are retired — humans read via `list`/`brief`/`show`, scripts read the graph. `list --type <series>` keeps the open/closed split: open entries by default, `--all` for everything. |
+| `retitle [--check\|--apply] [--json]` | Migrates legacy series documents into the contract: `--check` lists missing frontmatter fields, titles over 80 characters or carrying process-noise words, and slug filenames (exit 1 when any remain); `--apply` completes the frontmatter (id/task/state by the `adopt` rules, title from the slug when missing), renames files to pure ids, rewrites every ROADMAP/ROADMAP_ARCHIVE/doc-body reference by exact path string, rebuilds the graph and verifies zero reference loss — any loss rolls the whole migration back. |
 
 ### MCP server tools
 
@@ -75,7 +76,7 @@ tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
 | `brief` | — | `brief` (the <= 200-line card) |
 | `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
 | `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
-| `docs` | `new` / `adopt` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, ...) | the typed series |
+| `docs` | `new` / `adopt` / `retitle` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, `apply`, ...) | the typed series |
 | `snapshot` | `task`, `prune` | `snapshot` |
 | `commits` | `task` | `commits --json` |
 

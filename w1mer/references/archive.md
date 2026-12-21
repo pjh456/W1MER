@@ -59,6 +59,12 @@ w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--json]
                                     # series default: open entries only, --all for all
 w1mer defer <task>                 # increment a task's defer counter (it was skipped)
 w1mer re-rank                      # re-sort sections by (defer desc, id asc); closed rows sink
+w1mer retitle [--check|--apply] [--json]
+                                   # legacy-doc migration: --check lists missing frontmatter
+                                   # fields, titles over 80 chars / carrying process-noise
+                                   # words, and slug filenames; --apply completes the
+                                   # frontmatter, renames files to pure ids, rewrites every
+                                   # reference, rebuilds the graph and verifies zero loss
 w1mer build                      # rebuild .w1mer/doc_graph.json (INDEX files retired)
 w1mer delta -m <module> "..."    # append one architecture-impact delta (dedupes)
 w1mer sync [--apply] [--json]   # compact deltas into per-module codebase docs
@@ -84,7 +90,7 @@ commands above. `w1mer install` registers the server in each host's config
 | `brief` | — | `brief` (the <= 200-line card) |
 | `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
 | `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
-| `docs` | `new` / `adopt` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, ...) | the typed series |
+| `docs` | `new` / `adopt` / `retitle` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, `apply`, ...) | the typed series |
 | `snapshot` | `task`, `prune` | `snapshot` |
 | `commits` | `task` | `commits --json` |
 
@@ -146,6 +152,15 @@ Rules:
 - `w1mer doctor` lists unindexed files, subdirectories with hand-written docs,
   duplicate ids and unresolved id templates, so you can adopt deliberately
   instead of mass-moving a legacy directory.
+
+`w1mer retitle` is the migration counterpart for archives that already carry
+frontmatter but predate the contract: `--check` reports the three violation
+kinds (missing contract fields, titles over 80 characters or carrying
+process-noise words like 侦察/定稿/探索卡, slug filenames), `--apply` repairs
+all three in one all-or-nothing pass — frontmatter completion follows the
+`adopt` inference rules, files are renamed to pure ids, every reference in
+ROADMAP/ROADMAP_ARCHIVE/doc bodies is rewritten by exact path string, and the
+rebuilt graph must lose no reference or the whole migration rolls back.
 
 Batch state (`batch-start` / `batch-end` / `ensure` / `role-join` / `show` /
 `status`) lives in `.w1mer/STATE.json` — a per-task ledger of base/end commits,

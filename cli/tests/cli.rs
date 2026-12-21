@@ -1860,6 +1860,66 @@ fn cargo_wrapper_injects_isolated_target_dir() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("/custom"));
 }
 
+#[test]
+fn retitle_migrates_legacy_docs_end_to_end() {
+    let f = Fixture::new();
+    f.write(
+        ".w1mer/detail/1336_test262_方向根因分析.md",
+        "# test262 方向根因\n\n参见 detail/204_多_case_词法.md\n",
+    );
+    f.write(".w1mer/detail/204_多_case_词法.md", "# 多 case\n");
+    f.ok(&[
+        "set",
+        "task",
+        "12",
+        "--register-if-missing",
+        "--title",
+        "test262 修复",
+        "--doc",
+        "detail/1336_test262_方向根因分析.md",
+    ]);
+
+    // check reports the violations and exits 1.
+    let out = f.run(&["retitle", "--check"]);
+    assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        stdout.contains("detail/1336_test262_方向根因分析.md"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("frontmatter"), "{stdout}");
+    assert!(stdout.contains("slug"), "{stdout}");
+
+    // json mode parses and counts both slug names.
+    let out = f.run(&["retitle", "--check", "--json"]);
+    assert!(!out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["summary"]["docs_with_violations"], 2);
+    assert_eq!(v["summary"]["slug"], 2);
+
+    // apply migrates; check is then clean and the references follow.
+    f.ok(&["retitle", "--apply"]);
+    assert!(f.exists(".w1mer/detail/1336.md"));
+    assert!(f.exists(".w1mer/detail/204.md"));
+    assert!(!f.exists(".w1mer/detail/1336_test262_方向根因分析.md"));
+    let out = f.run(&["retitle", "--check"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let road = f.read(".w1mer/ROADMAP.md");
+    assert!(road.contains("detail/1336.md"), "{road}");
+    assert!(!road.contains("1336_test262"), "{road}");
+    let card = f.read(".w1mer/detail/1336.md");
+    assert!(card.contains("detail/204.md"), "{card}");
+    let graph: serde_json::Value = serde_json::from_str(&f.read(".w1mer/doc_graph.json")).unwrap();
+    let edges = graph["edges"].as_array().unwrap();
+    assert!(edges.iter().any(|e| e["via"] == "body_ref"
+        && e["from"] == "doc:detail/1336.md"
+        && e["to"] == "doc:detail/204.md"));
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());

@@ -139,12 +139,13 @@ fn tools() -> Value {
             "description": "Typed archive documents (detail/review/perf/bug/... \
                             per the project schema). Actions: new (create an \
                             entry with the canonical id and file name), adopt \
-                            (move hand-written docs into the series).",
+                            (move hand-written docs into the series), retitle \
+                            (check/apply the frontmatter + pure-id migration).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["new", "adopt"]},
-                    "type": {"type": "string", "description": "Document type; required."},
+                    "action": {"type": "string", "enum": ["new", "adopt", "retitle"]},
+                    "type": {"type": "string", "description": "new/adopt: document type; required."},
                     "path": {"type": "string", "description": "adopt: source file or directory."},
                     "parent": {"type": "string", "description": "new: parent task id."},
                     "title": {"type": "string", "description": "new: entry title."},
@@ -156,8 +157,9 @@ fn tools() -> Value {
                     "dry_run": {"type": "boolean", "description": "adopt: preview only."},
                     "include_referenced": {"type": "boolean", "description": "adopt: also move ROADMAP-referenced files."},
                     "no_build": {"type": "boolean", "description": "adopt: skip the doc graph rebuild."},
+                    "apply": {"type": "boolean", "description": "retitle: migrate instead of check."},
                 },
-                "required": ["action", "type"],
+                "required": ["action"],
             },
         },
         {
@@ -372,7 +374,23 @@ fn docs_tool(cwd: &Path, args: &Value) -> Result<String> {
             }
             cli_owned(cwd, &a)
         }
-        other => bail!("unknown docs action: {other} (new/adopt)"),
+        "retitle" => {
+            let mut a = vec!["retitle".to_string()];
+            let mode = if bool_arg(args, "apply") {
+                "--apply"
+            } else {
+                "--check"
+            };
+            a.push(mode.to_string());
+            if bool_arg(args, "json") {
+                a.push("--json".to_string());
+            }
+            // `retitle --check` exits 1 when violations remain and reports
+            // them on stdout: a clean stdout with a failure exit is the
+            // report, a non-empty stderr is the real error.
+            cli_soft(cwd, &a)
+        }
+        other => bail!("unknown docs action: {other} (new/adopt/retitle)"),
     }
 }
 
@@ -414,6 +432,24 @@ fn cli(cwd: &Path, args: &[&str]) -> Result<String> {
 fn cli_owned(cwd: &Path, args: &[String]) -> Result<String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     cli(cwd, &refs)
+}
+
+/// Like [`cli`], but a failed exit with empty stderr returns the stdout
+/// anyway: `retitle --check` reports violations on stdout and exits 1, so
+/// the report must reach the model instead of an empty error.
+fn cli_soft(cwd: &Path, args: &[String]) -> Result<String> {
+    let exe = std::env::current_exe().context("cannot resolve the current executable")?;
+    let out = std::process::Command::new(exe)
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .context("cannot run the w1mer binary")?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !out.status.success() && !stderr.is_empty() {
+        bail!("{stderr}");
+    }
+    Ok(stdout)
 }
 
 #[cfg(test)]

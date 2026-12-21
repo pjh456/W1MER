@@ -245,6 +245,19 @@ enum Cmd {
     /// Re-sort ROADMAP sections by (defer desc, id asc); closed rows sink
     #[command(name = "re-rank")]
     ReRank,
+    /// Migrate legacy docs: complete frontmatter, pure-id filenames,
+    /// rewrite every reference (`--check` reports, `--apply` migrates)
+    Retitle {
+        /// Report violations and change nothing (the default)
+        #[arg(long)]
+        check: bool,
+        /// Migrate: frontmatter, pure-id filenames, reference rewrite
+        #[arg(long)]
+        apply: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
     /// Rebuild .w1mer/doc_graph.json (the series INDEX files are retired)
     Build,
     /// Append one architecture-impact delta to detail/CHANGES.md
@@ -558,6 +571,17 @@ fn real_main() -> Result<i32> {
         }
         Cmd::Defer { id } => cmd::roadmap_cmds::run_defer(&cwd, id)?,
         Cmd::ReRank => cmd::roadmap_cmds::run_re_rank(&cwd, &schema)?,
+        Cmd::Retitle { check, apply, json } => {
+            return cmd::retitle::run(
+                &cwd,
+                &schema,
+                &cmd::retitle::RetitleArgs {
+                    check: *check,
+                    apply: *apply,
+                    json: *json,
+                },
+            )
+        }
         Cmd::Build => cmd::build::run_build(&cwd, &schema)?,
         Cmd::Delta { module, text } => {
             cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?

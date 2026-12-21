@@ -74,7 +74,7 @@ fn derive_title(
 /// `B107_next_steps` → `B107`); without a matching pattern, the leading
 /// id-like token (`1336_测试标题` → `1336`, `PERF_array_01` → whole stem).
 /// `None` when the stem carries no id at all (`card`, `next_bug`).
-fn id_from_name(tdef: &TypeDef, domain: Option<&str>, stem: &str) -> Option<String> {
+pub(crate) fn id_from_name(tdef: &TypeDef, domain: Option<&str>, stem: &str) -> Option<String> {
     let tokens: Vec<&str> = stem.split('_').collect();
     if let Some(re) = canonical_id_re(tdef, domain) {
         for n in (1..=tokens.len()).rev() {
@@ -100,7 +100,7 @@ fn id_from_name(tdef: &TypeDef, domain: Option<&str>, stem: &str) -> Option<Stri
 
 /// The id of the ROADMAP row whose `Doc` cell resolves to one of `paths`.
 /// `ROADMAP_ARCHIVE.md` is not scanned: archived rows are not edge sources.
-fn infer_task(cwd: &Path, schema: &Schema, paths: &[&Path]) -> Option<String> {
+pub(crate) fn infer_task(cwd: &Path, schema: &Schema, paths: &[&Path]) -> Option<String> {
     let text =
         std::fs::read_to_string(cwd.join(PLANNING_DIR).join("ROADMAP.md")).unwrap_or_default();
     let hits: Vec<PathBuf> = paths.iter().filter_map(|p| p.canonicalize().ok()).collect();
