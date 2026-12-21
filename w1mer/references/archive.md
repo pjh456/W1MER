@@ -12,6 +12,7 @@ indexes.
 
 ```sh
 w1mer init                       # scaffold the planning directory from templates
+w1mer artifact-init              # scaffold .w1mer/artifact_registry.yaml (batch-start copy rules)
 w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir DIR]
                                   [--dir DIR] [--dry-run] [--list]
                                  # copy embedded agents + put this binary on PATH

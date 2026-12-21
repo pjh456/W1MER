@@ -63,6 +63,22 @@ pub fn run_gates(cwd: &Path, commands: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Stage the committed build's artifacts for the readers: one synchronous
+/// copy per batch, keyed on the base commit recorded in the ledger, so
+/// `ensure` re-entry never copies twice.
+fn stage_artifacts(cwd: &Path, st: &mut State, task: &str, head: &str) -> Result<()> {
+    let entry = st.tasks.get(task);
+    let base = entry
+        .and_then(|e| e.base.clone())
+        .unwrap_or_else(|| head.to_string());
+    let already = entry.and_then(|e| e.artifacts_copied.clone()) == Some(base.clone());
+    crate::cmd::artifact::copy_for_batch(cwd, already)?;
+    if let Some(entry) = st.tasks.get_mut(task) {
+        entry.artifacts_copied = Some(base);
+    }
+    Ok(())
+}
+
 pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Result<()> {
     let git = Git::new(cwd);
     let head = git.head()?;
@@ -96,6 +112,9 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
     }
     // The gate runs inside start_task and may refuse; only persist on success.
     state::start_task(&mut st, args.task, args.kind, &head, true)?;
+    // The copy must finish before batch-start returns: the new implementer's
+    // first build must not interleave with it.
+    stage_artifacts(cwd, &mut st, args.task, &head)?;
     // Batch boundaries are the safe place to catch up stale INDEX files:
     // `.w1mer/` is excluded from the dirty check, and agents routinely forget
     // the explicit `w1mer build` before committing.
@@ -217,6 +236,10 @@ pub fn run_ensure(cwd: &Path, args: &StartArgs<'_>) -> Result<()> {
         }
     }
     state::start_task(&mut st, args.task, args.kind, &head, false)?;
+    // `ensure` is the idempotent alias of `batch-start`: a task that already
+    // had its copy (the orchestrator ran batch-start) keeps it; one that
+    // never did (compacted orchestrator) gets it now.
+    stage_artifacts(cwd, &mut st, args.task, &head)?;
     state::save_locked(cwd, &mut st)?;
     println!(
         "ensure {}  base={}  type={}",

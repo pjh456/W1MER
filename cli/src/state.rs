@@ -93,6 +93,10 @@ pub struct TaskEntry {
     pub missing_roles: Option<Vec<String>>,
     #[serde(default)]
     pub also_joined: Option<String>,
+    /// Base commit the artifact copy was made for; the idempotence marker
+    /// that keeps `ensure` re-entry from copying twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifacts_copied: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -113,6 +117,7 @@ impl TaskEntry {
             delivered_by: None,
             missing_roles: None,
             also_joined: None,
+            artifacts_copied: None,
             extra: BTreeMap::new(),
         }
     }

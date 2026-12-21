@@ -29,6 +29,10 @@ macro_rules! host {
 
 pub const SCHEMA: &[u8] = include_bytes!("../../w1mer/templates/schema.yaml");
 
+/// Template for `.w1mer/artifact_registry.yaml`, written by `artifact-init`.
+pub const ARTIFACT_REGISTRY: &[u8] =
+    include_bytes!("../../w1mer/templates/w1mer/artifact_registry.yaml");
+
 pub static TEMPLATES: &[Asset] = &[
     tpl!("w1mer/ROADMAP.md"),
     tpl!("w1mer/bug_reason/INDEX.md"),

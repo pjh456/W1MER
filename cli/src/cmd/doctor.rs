@@ -570,6 +570,31 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         }
     }
 
+    // 8. Artifact registry: parse validation. The registry is auxiliary, so
+    // nothing here blocks: broken YAML and unknown keys are warnings, and
+    // `batch-start` skips the copy instead of failing.
+    let reg = root.join(crate::cmd::artifact::REGISTRY_NAME);
+    if reg.is_file() {
+        match std::fs::read_to_string(&reg) {
+            Err(e) => report.warn(format!(
+                "artifact_registry.yaml unreadable: {e}; batch-start will skip the copy"
+            )),
+            Ok(text) => match crate::cmd::artifact::parse_registry(&text) {
+                Err(e) => report.warn(format!(
+                    "artifact_registry.yaml: {e}; batch-start will skip the copy"
+                )),
+                Ok(parsed) => {
+                    for w in &parsed.warnings {
+                        report.warn(format!("artifact_registry.yaml: {w}"));
+                    }
+                    if verbose {
+                        report.warn(format!("artifact registry: {} rule(s)", parsed.rules.len()));
+                    }
+                }
+            },
+        }
+    }
+
     if json {
         let payload = serde_json::json!({
             "errors": report.errors,

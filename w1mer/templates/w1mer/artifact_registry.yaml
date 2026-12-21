@@ -1,0 +1,21 @@
+# W1MER artifact registry — what `batch-start` copies for the readers.
+#
+# Data, not code: each rule copies the files matching `src` (glob, relative
+# to the project root) into `dest`. A destination holds exactly one
+# generation: a copy removes the previous one first, so disk never
+# accumulates builds.
+#
+# The rules are project knowledge — fill them in by inspecting the build
+# stack (which binaries the readers need: test binaries, bench binaries,
+# ...). `w1mer doctor` validates the parse; unknown keys warn, never block.
+version: 1
+rules: []
+# Example (Rust project): the test binaries cargo leaves in deps/ are the
+# artifacts readers run directly; rlibs and .d files are noise.
+# rules:
+#   - src: "target/debug/deps"
+#     executable_only: true      # keep files with the executable bit only
+#     # include: ["oxide*"]      # or glob against the path relative to root
+#     # exclude: ["*.d"]
+#     dest: /tmp/w1mer-artifacts # default; one generation per destination
+#     on_empty: keep-previous    # default: no match keeps the previous generation

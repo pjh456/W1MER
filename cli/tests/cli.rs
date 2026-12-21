@@ -1373,6 +1373,182 @@ fn unknown_type_and_bad_ids_fail_cleanly() {
     assert!(err.contains("not in STATE.json"), "{err}");
 }
 
+fn set_exec(p: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = p;
+    }
+}
+
+/// `target/` must stay untracked-and-ignored so the dirty check at a batch
+/// boundary does not see the fake build tree.
+fn gitignore_target(f: &Fixture) {
+    f.write(".gitignore", "target/\n");
+    f.git(&["add", ".gitignore"]);
+    f.git(&["commit", "-qm", "chore: ignore target"]);
+}
+
+/// A destination outside the project (an in-repo `artifacts/` would dirty
+/// the tree at the next batch boundary), with Windows-friendly YAML paths.
+fn artifact_dest() -> (tempfile::TempDir, String) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("gen");
+    let shown = p.display().to_string().replace('\\', "/");
+    (t, shown)
+}
+
+#[test]
+fn artifact_init_writes_registry_and_refuses_twice() {
+    let f = Fixture::new();
+    f.ok(&["artifact-init"]);
+    assert!(f.exists(".w1mer/artifact_registry.yaml"));
+    let text = f.read(".w1mer/artifact_registry.yaml");
+    assert!(text.contains("rules:"), "{text}");
+    f.fail(&["artifact-init"]);
+}
+
+#[test]
+fn batch_start_copies_artifacts_and_replaces_previous_generation() {
+    let f = Fixture::new();
+    gitignore_target(&f);
+    let (_keep, dest) = artifact_dest();
+    f.write(
+        ".w1mer/artifact_registry.yaml",
+        &format!(
+            "version: 1\nrules:\n  - src: \"target/debug/deps\"\n    executable_only: true\n    dest: {dest}\n"
+        ),
+    );
+
+    // Fake target tree: executable test binary + non-executable noise.
+    let exe = if cfg!(unix) {
+        "oxide_test-aaa"
+    } else {
+        "oxide_test-aaa.exe"
+    };
+    f.write(&format!("target/debug/deps/{exe}"), "binary");
+    set_exec(&f.path().join("target/debug/deps").join(exe));
+    f.write("target/debug/deps/oxide_test-aaa.d", "deps");
+
+    full_batch(&f, "01", "main");
+    let dest = Path::new(&dest);
+    assert!(dest.join("target/debug/deps").join(exe).exists());
+    assert!(
+        !dest.join("target/debug/deps/oxide_test-aaa.d").exists(),
+        "executable_only must drop the .d file"
+    );
+
+    // The next batch replaces the generation: disk holds exactly one.
+    let exe2 = if cfg!(unix) {
+        "oxide_test-bbb"
+    } else {
+        "oxide_test-bbb.exe"
+    };
+    std::fs::remove_file(f.path().join("target/debug/deps").join(exe)).unwrap();
+    f.write(&format!("target/debug/deps/{exe2}"), "binary");
+    set_exec(&f.path().join("target/debug/deps").join(exe2));
+    f.ok(&["batch-start", "02"]);
+    assert!(
+        !dest.join("target/debug/deps").join(exe).exists(),
+        "the previous generation survived"
+    );
+    assert!(dest.join("target/debug/deps").join(exe2).exists());
+}
+
+#[test]
+fn on_empty_keep_previous_and_wipe() {
+    let f = Fixture::new();
+    let (_keep1, dest1) = artifact_dest();
+    let (_keep2, dest2) = artifact_dest();
+    f.write(
+        ".w1mer/artifact_registry.yaml",
+        &format!(
+            "version: 1\nrules:\n  - src: \"target/empty/deps\"\n    dest: {dest1}\n  - src: \"target/empty/deps\"\n    on_empty: wipe\n    dest: {dest2}\n"
+        ),
+    );
+    // Both destinations already hold a previous generation.
+    std::fs::create_dir_all(Path::new(&dest1)).unwrap();
+    std::fs::write(Path::new(&dest1).join("sentinel"), "keep").unwrap();
+    std::fs::create_dir_all(Path::new(&dest2)).unwrap();
+    std::fs::write(Path::new(&dest2).join("stale"), "gone").unwrap();
+
+    f.ok(&["batch-start", "01"]);
+    assert!(
+        Path::new(&dest1).join("sentinel").exists(),
+        "keep-previous must keep the previous generation"
+    );
+    assert!(
+        Path::new(&dest2).exists(),
+        "wipe removed the directory itself"
+    );
+    assert!(
+        std::fs::read_dir(Path::new(&dest2))
+            .unwrap()
+            .next()
+            .is_none(),
+        "wipe must empty the destination"
+    );
+}
+
+#[test]
+fn artifact_copy_is_idempotent_per_batch() {
+    let f = Fixture::new();
+    gitignore_target(&f);
+    let (_keep, dest) = artifact_dest();
+    f.write(
+        ".w1mer/artifact_registry.yaml",
+        &format!(
+            "version: 1\nrules:\n  - src: \"target/debug/deps\"\n    executable_only: true\n    dest: {dest}\n"
+        ),
+    );
+    let dest = Path::new(&dest);
+
+    // `ensure` on a task that never had a batch-start copies once.
+    f.write("target/debug/deps/gen1", "binary");
+    set_exec(&f.path().join("target/debug/deps/gen1"));
+    f.ok(&["ensure", "01"]);
+    assert!(dest.join("target/debug/deps/gen1").exists());
+
+    // Re-entering the same batch must not copy again.
+    f.write("target/debug/deps/gen2", "binary");
+    set_exec(&f.path().join("target/debug/deps/gen2"));
+    f.ok(&["ensure", "01"]);
+    assert!(
+        !dest.join("target/debug/deps/gen2").exists(),
+        "ensure re-copied the artifacts"
+    );
+
+    // A fresh batch stages the new generation.
+    full_batch(&f, "01", "main");
+    std::fs::remove_file(f.path().join("target/debug/deps/gen1")).unwrap();
+    f.ok(&["batch-start", "02"]);
+    assert!(dest.join("target/debug/deps/gen2").exists());
+    assert!(!dest.join("target/debug/deps/gen1").exists());
+}
+
+#[test]
+fn doctor_warns_on_broken_registry_without_failing() {
+    let f = Fixture::new();
+    f.write(".w1mer/artifact_registry.yaml", "rules: [oops\n");
+    // Warnings never fail doctor: exit stays 0.
+    let out = f.ok(&["doctor"]);
+    assert!(out.contains("artifact_registry.yaml"), "{out}");
+    assert!(out.contains("does not parse"), "{out}");
+
+    // Unknown keys warn too, but a valid rule set still parses.
+    let (_keep, dest) = artifact_dest();
+    f.write(
+        ".w1mer/artifact_registry.yaml",
+        &format!("version: 1\nfuture_key: 1\nrules:\n  - src: \"target/x\"\n    dest: {dest}\n"),
+    );
+    let out = f.ok(&["doctor"]);
+    assert!(out.contains("future_key"), "{out}");
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());

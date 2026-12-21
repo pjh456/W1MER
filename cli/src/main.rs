@@ -36,6 +36,9 @@ struct Cli {
 enum Cmd {
     /// Scaffold .w1mer/ from templates embedded in this binary
     Init,
+    /// Scaffold .w1mer/artifact_registry.yaml (the batch-start copy rules)
+    #[command(name = "artifact-init")]
+    ArtifactInit,
     /// Install host agent definitions and this CLI
     Install {
         #[arg(long, default_value = "opencode")]
@@ -342,6 +345,7 @@ fn real_main() -> Result<i32> {
 
     match &cli.cmd {
         Cmd::Init | Cmd::Install { .. } => unreachable!(),
+        Cmd::ArtifactInit => cmd::artifact::run_init(&cwd)?,
         Cmd::BatchStart {
             task,
             kind,

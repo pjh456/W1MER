@@ -1,5 +1,6 @@
 pub mod adopt;
 pub mod archive_cmd;
+pub mod artifact;
 pub mod batch_cmds;
 pub mod brief;
 pub mod build;

@@ -119,6 +119,24 @@ implementer's in-flight edits are invisible to them.
    a long closed tail) — keeps `ROADMAP.md`/`STATE.json` small. Ids are never
    reused: the next-id scan reads the archive too.
 
+## Artifact registry (project init protocol)
+
+`w1mer artifact-init` scaffolds `.w1mer/artifact_registry.yaml`: a list of
+copy rules (`src` glob relative to the project root, file filter —
+`executable_only` or `include`/`exclude` patterns — `dest`, `on_empty`).
+`batch-start` — and `ensure` for a task that never had one — evaluates them
+synchronously and copies the matches into the destination (default
+`/tmp/w1mer-artifacts`), replacing the previous generation, so readers can
+test the committed build directly without building into the implementer's
+shared `target/`. The copy is idempotent per batch: the ledger records the
+base commit it was made for, so re-entering a batch never copies twice.
+
+Filling the registry in is protocol work, not CLI work: at project init the
+orchestrator dispatches one sub-agent to inspect the build stack (which
+binaries the readers need — test binaries, bench binaries, ...) and write the
+rules. The CLI only templates (`artifact-init`), validates (`doctor`) and
+copies (`batch-start`).
+
 ## Interrupt recovery
 
 An agent that exits abnormally / returns empty is treated as an *unfinished
