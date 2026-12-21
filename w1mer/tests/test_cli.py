@@ -87,8 +87,15 @@ class CliTest(unittest.TestCase):
         text = (self.dir / ".w1mer" / "detail" / "01.md").read_text()
         self.assertIn("task: 01", text)
         self.run_cli("new", "review", "--parent", "01", "--title", "复核")
-        text = (self.dir / ".w1mer" / "review" / "R_01.md").read_text()
-        self.assertIn("task: 01", text)
+        # 0.5.x writes task-side slots into the task directory; the frozen
+        # Python reference still writes the legacy series file with `task:`.
+        task_review = self.dir / ".w1mer" / "tasks" / "01" / "review.md"
+        legacy_review = self.dir / ".w1mer" / "review" / "R_01.md"
+        if task_review.exists():
+            self.assertIn("## 判定", task_review.read_text())
+            self.assertFalse(legacy_review.exists())
+        else:
+            self.assertIn("task: 01", legacy_review.read_text())
 
     def test_adopt_legacy_document(self):
         legacy = self.dir / ".w1mer" / "detail" / "explore" / "231_14_card.md"
