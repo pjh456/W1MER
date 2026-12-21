@@ -415,6 +415,17 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         }
     }
 
+    // 2b. Doc graph orphans: count only; `w1mer orphans` lists them and
+    // `w1mer orphans --archive` packs them.
+    let orphans = crate::cmd::orphans::orphans_on_disk(cwd, schema);
+    if !orphans.is_empty() {
+        report.warn(format!(
+            "graph: {} orphan doc(s) have no edge to an open task; \
+             `w1mer orphans` lists them, `w1mer orphans --archive` packs them",
+            orphans.len()
+        ));
+    }
+
     // 3. STATE ledger.
     let sp = state_path(cwd);
     if sp.exists() {

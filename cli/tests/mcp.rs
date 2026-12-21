@@ -95,14 +95,14 @@ fn initialize_tools_list_and_calls_roundtrip() {
     assert!(resp["result"]["capabilities"]["tools"] != Value::Null);
     assert_eq!(resp["result"]["serverInfo"]["name"], "w1mer");
 
-    // tools/list: the six tools, each with a description and an object schema.
+    // tools/list: the seven tools, each with a description and an object schema.
     let resp = s.call(s.request(2, "tools/list", json!({})));
     let tools = resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 7);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["brief", "task", "batch", "docs", "snapshot", "commits"]
+        ["brief", "task", "batch", "docs", "graph", "snapshot", "commits"]
     );
     for t in tools {
         assert!(t["description"].as_str().is_some_and(|d| !d.is_empty()));
@@ -164,4 +164,25 @@ fn initialize_tools_list_and_calls_roundtrip() {
     let status: Value =
         serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(status["current"], "01");
+
+    // The graph tool: orphans reports the dead-doc list as JSON (empty here:
+    // the fixture has no docs yet), and task lists a task's connected docs.
+    let resp = s.call(s.request(
+        9,
+        "tools/call",
+        json!({"name": "graph", "arguments": {"action": "orphans"}}),
+    ));
+    assert_eq!(resp["result"]["isError"], false, "{resp}");
+    let orphans: Value =
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(orphans["count"], 0);
+    let resp = s.call(s.request(
+        10,
+        "tools/call",
+        json!({"name": "graph", "arguments": {"action": "task", "id": "01"}}),
+    ));
+    assert_eq!(resp["result"]["isError"], false, "{resp}");
+    let connected: Value =
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(connected["task"], "01");
 }

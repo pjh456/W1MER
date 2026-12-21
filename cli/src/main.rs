@@ -260,6 +260,18 @@ enum Cmd {
     },
     /// Rebuild .w1mer/doc_graph.json (the series INDEX files are retired)
     Build,
+    /// List structurally dead documents (no edge to an open task)
+    Orphans {
+        /// Restrict to one document type
+        #[arg(long)]
+        series: Option<String>,
+        /// Pack into .w1mer/archive/gc_<date>.tar.zst and remove from the hot tree
+        #[arg(long)]
+        archive: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
     /// Append one architecture-impact delta to detail/CHANGES.md
     Delta {
         /// Target module name from codebase/INDEX.md
@@ -583,6 +595,19 @@ fn real_main() -> Result<i32> {
             )
         }
         Cmd::Build => cmd::build::run_build(&cwd, &schema)?,
+        Cmd::Orphans {
+            series,
+            archive,
+            json,
+        } => cmd::orphans::run(
+            &cwd,
+            &schema,
+            &cmd::orphans::OrphansArgs {
+                series: series.clone(),
+                json: *json,
+                archive: *archive,
+            },
+        )?,
         Cmd::Delta { module, text } => {
             cmd::codebase::run_delta(&cwd, &schema, module.as_deref(), text)?
         }

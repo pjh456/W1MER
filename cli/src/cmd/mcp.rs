@@ -1,8 +1,8 @@
 //! `w1mer mcp`: a stdio MCP server (JSON-RPC 2.0) over the archive.
 //!
-//! Six tools mirror the CLI the agents already use — `brief`, `task`,
-//! `batch`, `docs`, `snapshot`, `commits` — and each tool call runs the same
-//! binary as a subprocess. That keeps the server's own stdout a clean
+//! Seven tools mirror the CLI the agents already use — `brief`, `task`,
+//! `batch`, `docs`, `graph`, `snapshot`, `commits` — and each tool call runs
+//! the same binary as a subprocess. That keeps the server's own stdout a clean
 //! JSON-RPC stream (the CLI layer prints human output there) and the tool
 //! output byte-identical to the CLI's. Tool-level errors travel through the
 //! MCP tool-error channel (`isError: true`), never as a stack trace.
@@ -163,6 +163,21 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "graph",
+            "description": "Doc graph queries. Actions: orphans (structurally \
+                            dead docs — no edge to an open task), task (every \
+                            doc connected to a task, both directions).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["orphans", "task"]},
+                    "series": {"type": "string", "description": "orphans: restrict to one document type."},
+                    "id": {"type": "string", "description": "task: the task id."},
+                },
+                "required": ["action"],
+            },
+        },
+        {
             "name": "snapshot",
             "description": "Check a task's end commit out into \
                             .w1mer/snapshots/<task> (the reader's stable source \
@@ -215,6 +230,7 @@ fn dispatch(name: &str, args: &Value, cwd: &Path) -> Result<String> {
         "task" => task_tool(cwd, args),
         "batch" => batch_tool(cwd, args),
         "docs" => docs_tool(cwd, args),
+        "graph" => graph_tool(cwd, args),
         "snapshot" => {
             let task = req(args, "task")?;
             if bool_arg(args, "prune") {
@@ -227,7 +243,7 @@ fn dispatch(name: &str, args: &Value, cwd: &Path) -> Result<String> {
             let task = req(args, "task")?;
             cli(cwd, &["commits", task, "--json"])
         }
-        other => bail!("unknown tool: {other} (brief/task/batch/docs/snapshot/commits)"),
+        other => bail!("unknown tool: {other} (brief/task/batch/docs/graph/snapshot/commits)"),
     }
 }
 
@@ -394,6 +410,82 @@ fn docs_tool(cwd: &Path, args: &Value) -> Result<String> {
     }
 }
 
+fn graph_tool(cwd: &Path, args: &Value) -> Result<String> {
+    match req(args, "action")? {
+        "orphans" => {
+            let mut a = vec!["orphans".to_string(), "--json".to_string()];
+            if let Some(s) = str_arg(args, "series") {
+                a.push("--series".to_string());
+                a.push(s.to_string());
+            }
+            cli_owned(cwd, &a)
+        }
+        "task" => {
+            let id = req(args, "id")?;
+            // The graph must be fresh before it answers a doc query.
+            cli(cwd, &["build"])?;
+            task_docs(cwd, id)
+        }
+        other => bail!("unknown graph action: {other} (orphans/task)"),
+    }
+}
+
+/// Every doc connected to a task in either direction, with the edge that
+/// connects it. Reads the graph on disk (the caller refreshes it first).
+fn task_docs(cwd: &Path, task: &str) -> Result<String> {
+    let path = cwd.join(".w1mer").join(crate::cmd::build::GRAPH_NAME);
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}; run 'w1mer build' first", path.display()))?;
+    let graph: Value = serde_json::from_str(&text)?;
+    // `.w1mer/`-relative path -> doc node, for the endpoint lookup.
+    let mut by_rel: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for node in graph["nodes"].as_array().into_iter().flatten() {
+        if node["kind"] == "doc" {
+            let rel = node["path"]
+                .as_str()
+                .unwrap_or("")
+                .trim_start_matches(".w1mer/")
+                .to_string();
+            by_rel.insert(rel, node.clone());
+        }
+    }
+    let target = format!("task:{task}");
+    let mut docs = Vec::new();
+    for e in graph["edges"].as_array().into_iter().flatten() {
+        let (from, to) = (
+            e["from"].as_str().unwrap_or(""),
+            e["to"].as_str().unwrap_or(""),
+        );
+        let (doc_key, peer) = if from == target {
+            (to, from)
+        } else if to == target {
+            (from, to)
+        } else {
+            continue;
+        };
+        let Some(rel) = doc_key.strip_prefix("doc:") else {
+            continue;
+        };
+        let node = by_rel.get(rel);
+        docs.push(json!({
+            "path": format!(".w1mer/{rel}"),
+            "id": node.map(|n| n["id"].clone()).unwrap_or(Value::Null),
+            "type": node.map(|n| n["type"].clone()).unwrap_or(Value::Null),
+            "via": e["via"],
+            "peer": peer,
+        }));
+    }
+    docs.sort_by(|a, b| {
+        a["path"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["path"].as_str().unwrap_or(""))
+    });
+    Ok(serde_json::to_string_pretty(
+        &json!({"task": task, "docs": docs}),
+    )?)
+}
+
 // ---------------------------------------------------------------------------
 // Argument + subprocess helpers
 // ---------------------------------------------------------------------------
@@ -460,11 +552,11 @@ mod tests {
     fn tools_carry_names_descriptions_and_schemas() {
         let tools = tools();
         let arr = tools.as_array().unwrap();
-        assert_eq!(arr.len(), 6);
+        assert_eq!(arr.len(), 7);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["brief", "task", "batch", "docs", "snapshot", "commits"]
+            ["brief", "task", "batch", "docs", "graph", "snapshot", "commits"]
         );
         for t in arr {
             assert!(t["description"].as_str().is_some_and(|d| d.len() > 20));

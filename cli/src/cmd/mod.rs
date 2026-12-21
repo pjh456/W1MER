@@ -13,6 +13,7 @@ pub mod install;
 pub mod list;
 pub mod mcp;
 pub mod new;
+pub mod orphans;
 pub mod retitle;
 pub mod roadmap_cmds;
 pub mod scheduler;

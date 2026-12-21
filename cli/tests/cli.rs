@@ -1920,6 +1920,68 @@ fn retitle_migrates_legacy_docs_end_to_end() {
         && e["to"] == "doc:detail/204.md"));
 }
 
+#[test]
+fn orphans_lists_json_and_archives() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--title", "开放"]); // 01 todo
+    f.ok(&["new", "detail", "--parent", "01", "--title", "甲"]); // detail/01.md -> open task
+    f.ok(&["new", "task", "--title", "闭合"]); // 02
+    f.ok(&["new", "detail", "--parent", "02", "--title", "乙"]); // detail/02.md -> task 02
+    f.ok(&["set", "task", "02", "--state", "done"]);
+    f.ok(&["new", "detail", "--title", "孤"]); // detail/03.md, no reference at all
+
+    // The list: B (closed task) and C (no reference) are dead, A survives.
+    let out = f.ok(&["orphans"]);
+    assert!(out.contains("detail/02.md"), "{out}");
+    assert!(out.contains("detail/03.md"), "{out}");
+    assert!(!out.contains("detail/01.md"), "{out}");
+    assert!(out.contains("orphans: 2 doc(s)"), "{out}");
+
+    let v: serde_json::Value = serde_json::from_str(&f.ok(&["orphans", "--json"])).unwrap();
+    assert_eq!(v["count"], 2);
+
+    // doctor reports the count (a warning only; doctor still exits 0).
+    let doc = f.ok(&["doctor"]);
+    assert!(doc.contains("orphan doc(s)"), "{doc}");
+
+    // --series restricts to one type; the review series has no orphans.
+    let out = f.ok(&["orphans", "--series", "review"]);
+    assert!(out.contains("orphans: none"), "{out}");
+
+    // --archive packs, deletes, rebuilds the graph and commits the nested repo.
+    f.ok(&["orphans", "--archive"]);
+    assert!(!f.exists(".w1mer/detail/02.md"));
+    assert!(!f.exists(".w1mer/detail/03.md"));
+    assert!(f.exists(".w1mer/detail/01.md"));
+    assert!(f.w1mer_log().contains("orphans: archived 2 doc(s)"));
+    let graph: serde_json::Value = serde_json::from_str(&f.read(".w1mer/doc_graph.json")).unwrap();
+    let doc_paths: Vec<&str> = graph["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "doc")
+        .map(|n| n["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(doc_paths, vec![".w1mer/detail/01.md"]);
+
+    // The cold archive decodes back to exactly the two deleted docs.
+    let gc = std::fs::read_dir(f.path().join(".w1mer/archive"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("zst"))
+        .expect("no gc archive");
+    let file = std::fs::File::open(&gc).unwrap();
+    let dec = zstd::stream::read::Decoder::new(file).unwrap();
+    let mut ar = tar::Archive::new(dec);
+    let mut names: Vec<String> = ar
+        .entries()
+        .unwrap()
+        .map(|e| e.unwrap().path().unwrap().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["detail/02.md", "detail/03.md"]);
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());
