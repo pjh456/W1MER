@@ -44,9 +44,9 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
         .into_iter()
         .map(|s| s.name)
         .collect();
-    for sec in crate::roadmap::sections(&arch_text) {
-        if !section_order.contains(&sec.name) {
-            section_order.push(sec.name);
+    for name in archive_headings(&arch_text) {
+        if !section_order.contains(&name) {
+            section_order.push(name);
         }
     }
 
@@ -66,7 +66,7 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
         (live_text.as_str(), tasks::dir(cwd)),
         (arch_text.as_str(), tasks::archive_dir(cwd)),
     ] {
-        for row in crate::roadmap::all_rows(text) {
+        for row in rows_by_section(text) {
             if !legal_state(row.status()) {
                 eprintln!(
                     "warning: {} has state {:?}, not in the schema's task states",
@@ -75,13 +75,18 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
                 );
             }
             let dest = tasks::file_under(&root, &row.id);
-            if dest.is_file() {
+            // A file an earlier row synthesized for its missing ancestor is
+            // a placeholder: the row's own data overwrites it. Any other
+            // existing file means the row was migrated before.
+            if dest.is_file() && !is_placeholder(&dest) {
                 skipped += 1;
                 continue;
             }
             let task = task_from_row(&row);
-            // A missing ancestor level materializes too: walk the prefixes
-            // nearest-first so the section comes from the closest row.
+            // A missing ancestor level materializes too, in the row's own
+            // tree (an archive row's ancestors belong to the archive tree):
+            // walk the prefixes nearest-first so the section comes from the
+            // closest row.
             let mut prefix = row.id.clone();
             while let Some((parent, _)) = prefix.rsplit_once('.') {
                 prefix = parent.to_string();
@@ -101,7 +106,7 @@ pub fn run(cwd: &Path, schema: &Schema) -> Result<()> {
                     effect: String::new(),
                     body: String::new(),
                 };
-                write_task(&tasks::dir(cwd), &ancestor)?;
+                write_task(&root, &ancestor)?;
                 synthesized.insert(prefix.clone());
             }
             write_task(&root, &task)?;
@@ -177,6 +182,53 @@ fn write_task(root: &Path, task: &Task) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     write_atomic(&path, &tasks::render(task)?)
+}
+
+/// Rows of one table file. The marker-based parser wins when the file
+/// carries `<!-- w1mer:task:<name> -->` markers; the archive a project
+/// wrote by hand may instead use `## <name>` headings with no markers, so
+/// the heading form is the fallback.
+fn rows_by_section(text: &str) -> Vec<crate::roadmap::TaskRow> {
+    let marked = crate::roadmap::all_rows(text);
+    if !marked.is_empty() {
+        return marked;
+    }
+    let mut out = Vec::new();
+    let mut section = String::from("-");
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("## ") {
+            section = name.trim().to_string();
+            continue;
+        }
+        if let Some((id, cells, raw_len)) = crate::roadmap::parse_row(line) {
+            out.push(crate::roadmap::TaskRow {
+                section: section.clone(),
+                id,
+                cells,
+                raw_len,
+            });
+        }
+    }
+    out
+}
+
+/// The `## <name>` headings of a heading-based archive, in file order.
+fn archive_headings(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .map(|name| name.trim().to_string())
+        .collect()
+}
+
+/// A task file an earlier row synthesized for its missing ancestor: every
+/// content field empty. Such a file is a placeholder the row's own data
+/// overwrites; any real content means the task was migrated before.
+fn is_placeholder(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| toml::from_str::<Task>(&text).ok())
+        .map(|t| t.title.is_empty() && t.body.is_empty() && t.effect.is_empty())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -286,6 +338,52 @@ mod tests {
         let t12: Task = toml::from_str(&std::fs::read_to_string(&arch_path).unwrap()).unwrap();
         assert_eq!(t12.state, "reviewed");
         assert_eq!(t12.effect, "效果在第五列");
+    }
+
+    #[test]
+    fn a_later_row_overwrites_the_placeholder_its_descendant_synthesized() {
+        // 231.14.2.2 comes first: it synthesizes 231.14.2 and 231 as
+        // placeholders; the rows for 231.14.2 and 231 follow and must
+        // overwrite them with their own data.
+        let tmp = scaffold_with_roadmap(
+            "| 231.14.2.2 | leaf | — | todo | 0 |\n\
+             | 231.14.2 | mid | — | todo | 0 |\n\
+             | 231 | root | — | todo | 0 |\n",
+        );
+        let cwd = tmp.path();
+        run(cwd, &Schema::load(cwd).unwrap()).unwrap();
+        let root = tasks::load_one(cwd, "231").unwrap().unwrap();
+        assert_eq!(root.title, "root");
+        assert_eq!(root.body, "root");
+        let mid = tasks::load_one(cwd, "231.14.2").unwrap().unwrap();
+        assert_eq!(mid.title, "mid");
+        let leaf = tasks::load_one(cwd, "231.14.2.2").unwrap().unwrap();
+        assert_eq!(leaf.title, "leaf");
+    }
+
+    #[test]
+    fn a_heading_based_archive_migrates_without_markers() {
+        // An archive written with `## <name>` headings and no markers.
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        crate::cmd::init::run(cwd).unwrap();
+        std::fs::write(cwd.join(".w1mer/ROADMAP.md"), "<!-- w1mer:task:bug -->\n").unwrap();
+        std::fs::write(
+            cwd.join(".w1mer/ROADMAP_ARCHIVE.md"),
+            "# Archive\n\n## perf\n\n\
+             | # | Task | Doc | Status | Defer | Effect |\n\
+             |---|---|---|---|---|---|\n\
+             | 77 | heading task | — | done | 0 | done effect |\n",
+        )
+        .unwrap();
+
+        run(cwd, &Schema::load(cwd).unwrap()).unwrap();
+
+        let t = tasks::load_one(cwd, "77").unwrap().unwrap();
+        assert_eq!(t.section, "perf");
+        assert_eq!(t.state, "done");
+        assert_eq!(t.effect, "done effect");
+        assert!(cwd.join(".w1mer/tasks_archive/77/task.toml").is_file());
     }
 
     #[test]
