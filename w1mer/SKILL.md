@@ -131,7 +131,7 @@ w1mer status [--json]
 w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed]
 w1mer defer <task>                # a task was skipped (promotion step)
 w1mer re-rank                     # re-sort sections by (defer desc, id asc)
-w1mer build                                        # regenerate all INDEX files
+w1mer build                                        # rebuild .w1mer/doc_graph.json
 w1mer delta -m <module> "..."                     # append one architecture-impact delta
 w1mer sync [--apply]                               # compact deltas into per-module codebase docs
 w1mer gate [--phase batch_start|batch_end]         # run project-declared gates on demand
@@ -142,8 +142,10 @@ w1mer require --min <version>                      # fail on a stale binary
 The type registry lives in `.w1mer/schema.yaml` (directory, file-naming pattern,
 state machine). An optional `defaults:` block pre-sets subcommand flags
 (command line always wins). States live in YAML frontmatter of content files —
-content is the source of truth; INDEX files are build artifacts (single-direction
-sync).
+content is the source of truth; `w1mer build` emits `.w1mer/doc_graph.json`
+(nodes: tasks and documents; edges: ROADMAP Doc cells, frontmatter `task`,
+doc-to-doc mentions). Humans read a series via `list`/`brief`/`show`; scripts
+read the graph.
 
 ## Layered codebase docs
 

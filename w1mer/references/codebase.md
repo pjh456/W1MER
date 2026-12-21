@@ -38,10 +38,11 @@ splits into a cheap global prefix + per-module docs.
 
 ### Dynamic layer — `.w1mer/detail/`
 
-A separate series directory following the standard INDEX + detail-files
-pattern, managed by the CLI (`w1mer new detail`). Holds everything too
-volatile for the stable layer: recent changes, field-level deep dives,
-concerns/known debt, architecture-impact deltas.
+A separate series directory following the detail-files pattern (pure-id
+filenames; read via `w1mer list`, graph in `.w1mer/doc_graph.json`), managed
+by the CLI (`w1mer new detail`). Holds everything too volatile for the
+stable layer: recent changes, field-level deep dives, concerns/known debt,
+architecture-impact deltas.
 
 - Never inserted into the stable prefix — read on demand via the CLI.
 - `CHANGES.md` is the changelog where reviewers record architecture-impact

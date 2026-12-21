@@ -1,127 +1,309 @@
-//! `build`: regenerate INDEX files from the content files.
+//! `build`: regenerate `.w1mer/doc_graph.json` from the content files.
+//!
+//! The series INDEX files are retired: humans read the archive through the
+//! CLI (`list`/`brief`/`show`), scripts read the graph. Nodes are tasks and
+//! documents; edges come from three sources:
+//!
+//! - `roadmap_doc` — a ROADMAP row's `Doc` cell resolves to a document.
+//! - `frontmatter_task` — a document's frontmatter `task` field.
+//! - `body_ref` — a document's body mentions another document's path.
+//!
+//! `ROADMAP_ARCHIVE.md` and cold archives (tarballs) are not edge sources:
+//! only `ROADMAP.md` rows and the live series directories are scanned.
 
 use anyhow::Result;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
-use super::series::{collect_files, entry_is_closed, preorder_sort};
+use super::series::{collect_files, doc_token_candidates};
 use crate::frontmatter;
 use crate::schema::Schema;
 use crate::util::{write_atomic, PLANNING_DIR};
 use crate::wstore;
 
+/// The graph file `w1mer build` writes (under `.w1mer/`).
+pub const GRAPH_NAME: &str = "doc_graph.json";
+
 pub fn run_build(cwd: &Path, schema: &Schema) -> Result<()> {
-    // `build` reads every content file and rewrites INDEX.md; a concurrent
+    // `build` reads every content file and rewrites the graph; a concurrent
     // `new`/`set`/`adopt` must not interleave with that scan.
     let _guard = crate::state::lock(cwd)?;
-    let n = build_inner(cwd, schema)?;
-    wstore::commit(cwd, &format!("build: regen {n} indexes"));
+    let (docs, edges) = build_inner(cwd, schema)?;
+    wstore::commit(
+        cwd,
+        &format!("build: doc_graph {docs} docs / {edges} edges"),
+    );
     Ok(())
 }
 
 /// Build without taking the lock; callers that already hold it use this.
-/// Returns the number of INDEX files rewritten.
-pub(crate) fn build_inner(cwd: &Path, schema: &Schema) -> Result<usize> {
+/// Returns the doc and edge counts written to the graph.
+pub(crate) fn build_inner(cwd: &Path, schema: &Schema) -> Result<(usize, usize)> {
     build_inner_with(cwd, schema, false)
 }
 
-/// Like [`build_inner`], but suppress the per-index progress lines.
-pub(crate) fn build_inner_quiet(cwd: &Path, schema: &Schema) -> Result<usize> {
+/// Like [`build_inner`], but suppress the progress line.
+pub(crate) fn build_inner_quiet(cwd: &Path, schema: &Schema) -> Result<(usize, usize)> {
     build_inner_with(cwd, schema, true)
 }
 
-fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<usize> {
+fn build_inner_with(cwd: &Path, schema: &Schema, quiet: bool) -> Result<(usize, usize)> {
     let root = cwd.join(PLANNING_DIR);
-    let mut rebuilt = 0usize;
+
+    // One node per document of every series type, plus one per task. Doc
+    // endpoints are keyed by the path under `.w1mer/` (`doc:detail/01.md`):
+    // ids alone can collide across types.
+    let mut doc_nodes: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    // `.w1mer`-relative path -> doc endpoint key, and file name -> keys.
+    let mut by_rel: BTreeMap<String, String> = BTreeMap::new();
+    let mut by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // (endpoint key, frontmatter task, body) per document, for the edge scan.
+    let mut docs: Vec<(String, String, String)> = Vec::new();
+
     for (name, tdef) in schema.ordered_types() {
         if name == "task" {
             continue;
         }
-        let dir = root.join(&tdef.dir);
-        let idx = dir.join("INDEX.md");
-        if !idx.exists() {
-            continue;
-        }
         let files = collect_files(cwd, tdef)?;
-        let mut ids: Vec<String> = files.keys().cloned().collect();
-        if !tdef.domains.is_empty() {
-            ids = preorder_sort(ids, &tdef.domains);
-        } else {
-            ids = preorder_sort(ids, &[]);
-        }
-        let cols = if tdef.index.is_empty() {
-            vec![
-                "id".to_string(),
-                "title".to_string(),
-                "state".to_string(),
-                "doc".to_string(),
-            ]
-        } else {
-            tdef.index.clone()
-        };
-        let mut rows = Vec::new();
-        let mut closed_rows = Vec::new();
-        for id in &ids {
-            let meta = frontmatter::read_meta(&files[id])?;
-            let vals: Vec<String> = cols
-                .iter()
-                .map(|c| {
-                    if c == "doc" {
-                        let fname = files[id].file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        format!("[{fname}]({fname})")
-                    } else {
-                        crate::util::esc_cell(frontmatter::get(&meta, c).unwrap_or(""))
-                    }
-                })
-                .collect();
-            let row = format!("| {} |", vals.join(" | "));
-            // The INDEX mirrors the read path: open entries stay on top,
-            // closed ones sink into a `## 已闭合` section below.
-            if entry_is_closed(tdef, &meta) {
-                closed_rows.push(row);
-            } else {
-                rows.push(row);
+        for (id, path) in &files {
+            let (meta, body) = frontmatter::read(path)?;
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let key = format!("doc:{rel}");
+            let node = serde_json::json!({
+                "kind": "doc",
+                "id": id,
+                "type": name,
+                "path": format!("{PLANNING_DIR}/{rel}"),
+                "title": frontmatter::get(&meta, "title").unwrap_or(""),
+                "state": frontmatter::get(&meta, "state").unwrap_or(""),
+            });
+            doc_nodes.insert(key.clone(), node);
+            by_rel.insert(rel.clone(), key.clone());
+            if let Some(file) = path.file_name().and_then(|n| n.to_str()) {
+                by_file
+                    .entry(file.to_string())
+                    .or_default()
+                    .push(key.clone());
             }
-        }
-        if !closed_rows.is_empty() {
-            let header = format!("| {} |", cols.join(" | "));
-            let sep = format!("|{}|", vec!["---"; cols.len()].join("|"));
-            rows.push(String::new());
-            rows.push("## 已闭合".to_string());
-            rows.push(String::new());
-            rows.push(header);
-            rows.push(sep);
-            rows.extend(closed_rows);
-        }
-        let text = std::fs::read_to_string(&idx)?;
-        if !text.contains("<!-- w1mer:rows -->") || !text.contains("<!-- /w1mer:rows -->") {
-            continue;
-        }
-        let text = replace_marked_block(&text, &rows);
-        write_atomic(&idx, &text)?;
-        rebuilt += 1;
-        if !quiet {
-            let rel = idx.strip_prefix(cwd).unwrap_or(&idx);
-            println!("built {}  ({} rows)", rel.display(), rows.len());
+            docs.push((
+                key,
+                frontmatter::get(&meta, "task").unwrap_or("").to_string(),
+                body,
+            ));
         }
     }
-    Ok(rebuilt)
+
+    // Task nodes come from the live ROADMAP; a frontmatter `task` that names
+    // an absent row still gets a node so the edge resolves.
+    let road_text = std::fs::read_to_string(root.join("ROADMAP.md")).unwrap_or_default();
+    let rows = crate::roadmap::all_rows(&road_text);
+    let mut task_ids: BTreeSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+
+    let mut edges: BTreeSet<(String, String, String)> = BTreeSet::new();
+
+    // Edge source 1: ROADMAP `Doc` cells (archived rows are not a source).
+    for row in &rows {
+        let token = row.doc().split_whitespace().next().unwrap_or("");
+        if token.is_empty() || token == "—" || token == "-" {
+            continue;
+        }
+        let Some(key) = doc_token_candidates(cwd, schema, token)
+            .into_iter()
+            .find_map(|c| {
+                let rel = c
+                    .strip_prefix(&root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                by_rel.get(&rel).cloned()
+            })
+        else {
+            continue;
+        };
+        edges.insert(("roadmap_doc".into(), key, format!("task:{}", row.id)));
+    }
+
+    // Edge source 2: frontmatter `task`; edge source 3: doc paths in bodies.
+    for (key, task, body) in &docs {
+        if !task.is_empty() {
+            task_ids.insert(task.clone());
+            edges.insert((
+                "frontmatter_task".into(),
+                key.clone(),
+                format!("task:{task}"),
+            ));
+        }
+        for token in body_md_tokens(body) {
+            // Normalize `./x.md` and `.w1mer/x.md` to the archive-relative
+            // form the lookup tables are keyed by.
+            let mut token = token;
+            if let Some(t) = token.strip_prefix("./") {
+                token = t.to_string();
+            } else if let Some(t) = token.strip_prefix(".w1mer/") {
+                token = t.to_string();
+            }
+            let target = by_rel.get(&token).cloned().or_else(|| {
+                let file = token.rsplit('/').next().unwrap_or(&token);
+                by_file.get(file).and_then(|v| v.first()).cloned()
+            });
+            if let Some(target) = target {
+                if &target != key {
+                    edges.insert(("body_ref".into(), key.clone(), target));
+                }
+            }
+        }
+    }
+
+    // Emit: tasks first (sorted), then docs (sorted by endpoint).
+    let mut nodes: Vec<serde_json::Value> = task_ids
+        .iter()
+        .map(|id| serde_json::json!({"kind": "task", "id": id}))
+        .collect();
+    nodes.extend(doc_nodes.values().cloned());
+    let edge_list: Vec<serde_json::Value> = edges
+        .iter()
+        .map(|(via, from, to)| serde_json::json!({"via": via, "from": from, "to": to}))
+        .collect();
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": nodes,
+        "edges": edge_list,
+    });
+    write_atomic(
+        &root.join(GRAPH_NAME),
+        &(serde_json::to_string_pretty(&graph)? + "\n"),
+    )?;
+
+    let doc_count = doc_nodes.len();
+    let edge_count = edges.len();
+    if !quiet {
+        let rel = root.join(GRAPH_NAME);
+        let rel = rel.strip_prefix(cwd).unwrap_or(&rel);
+        println!(
+            "built {}  ({} docs, {} edges)",
+            rel.display(),
+            doc_count,
+            edge_count
+        );
+    }
+    Ok((doc_count, edge_count))
 }
 
-fn replace_marked_block(text: &str, rows: &[String]) -> String {
-    let start_tag = "<!-- w1mer:rows -->";
-    let end_tag = "<!-- /w1mer:rows -->";
-    let Some(start) = text.find(start_tag) else {
-        return text.to_string();
-    };
-    let body_start = start + start_tag.len();
-    let Some(end_rel) = text[body_start..].find(end_tag) else {
-        return text.to_string();
-    };
-    let end = body_start + end_rel;
-    format!(
-        "{}\n{}\n{}",
-        &text[..body_start],
-        rows.join("\n"),
-        &text[end..]
-    )
+/// `.md` path tokens in a document body (Unicode-aware, so CJK file names
+/// survive). Resolution against the real doc set happens in the caller.
+fn body_md_tokens(body: &str) -> Vec<String> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"[\w./-]+\.md").unwrap());
+    re.find_iter(body).map(|m| m.as_str().to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd::new::NewArgs;
+    use crate::cmd::roadmap_cmds::{run_set_task, SetTaskArgs};
+    use crate::schema::Schema;
+
+    fn detail_args(title: &'static str) -> NewArgs<'static> {
+        NewArgs {
+            kind: "detail",
+            parent: None,
+            title: Some(title),
+            doc: None,
+            slug: None,
+            domain: None,
+            state: None,
+            section: None,
+        }
+    }
+
+    #[test]
+    fn graph_covers_the_three_edge_sources_and_index_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        crate::cmd::init::run(cwd).unwrap();
+        let schema = Schema::load(cwd).unwrap();
+
+        // Doc A (detail/01.md): gains a frontmatter `task: 13` — the task has
+        // no ROADMAP row, so the graph must add the node itself.
+        crate::cmd::new::run_new(cwd, &schema, &detail_args("A")).unwrap();
+        let a = cwd.join(".w1mer/detail/01.md");
+        let (mut meta, body) = frontmatter::read(&a).unwrap();
+        frontmatter::set(&mut meta, "task", "13");
+        frontmatter::write(&a, &meta, &body).unwrap();
+
+        // Task 12's Doc cell points at doc A (roadmap_doc edge).
+        run_set_task(
+            cwd,
+            &Schema::load(cwd).unwrap(),
+            &SetTaskArgs {
+                id: "12",
+                state: None,
+                effect: None,
+                section: None,
+                register_if_missing: true,
+                title: Some("任务十二"),
+                doc: Some("detail/01.md"),
+                auto_close: true,
+            },
+        )
+        .unwrap();
+
+        // Doc B (detail/02.md) mentions doc A in its body (body_ref edge).
+        crate::cmd::new::run_new(cwd, &Schema::load(cwd).unwrap(), &detail_args("B")).unwrap();
+        let b = cwd.join(".w1mer/detail/02.md");
+        let (meta_b, mut body_b) = frontmatter::read(&b).unwrap();
+        body_b.push_str("\n参见 detail/01.md。\n");
+        frontmatter::write(&b, &meta_b, &body_b).unwrap();
+
+        let (docs, edges) = build_inner(cwd, &Schema::load(cwd).unwrap()).unwrap();
+        assert_eq!((docs, edges), (2, 3));
+
+        let graph: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(cwd.join(".w1mer/doc_graph.json")).unwrap(),
+        )
+        .unwrap();
+        let nodes = graph["nodes"].as_array().unwrap();
+        assert!(nodes.iter().any(|n| n["kind"] == "task" && n["id"] == "12"));
+        assert!(nodes.iter().any(|n| n["kind"] == "task" && n["id"] == "13"));
+        assert!(nodes
+            .iter()
+            .any(|n| n["kind"] == "doc" && n["id"] == "01" && n["type"] == "detail"));
+
+        let edge_list = graph["edges"].as_array().unwrap();
+        let has = |via: &str, from: &str, to: &str| {
+            edge_list
+                .iter()
+                .any(|e| e["via"] == via && e["from"] == from && e["to"] == to)
+        };
+        assert!(has("roadmap_doc", "doc:detail/01.md", "task:12"));
+        assert!(has("frontmatter_task", "doc:detail/01.md", "task:13"));
+        assert!(has("body_ref", "doc:detail/02.md", "doc:detail/01.md"));
+
+        // INDEX retirement: `init` no longer scaffolds series INDEX files and
+        // `build` writes only the graph.
+        assert!(!cwd.join(".w1mer/detail/INDEX.md").exists());
+        assert!(!cwd.join(".w1mer/review/INDEX.md").exists());
+        assert!(!cwd.join(".w1mer/bug_reason/INDEX.md").exists());
+    }
+
+    #[test]
+    fn body_tokens_cover_cjk_and_bare_names() {
+        let tokens = body_md_tokens("看 detail/根因_分析.md 和 B107.md，还有 ./review/R_01.md");
+        assert!(
+            tokens.contains(&"detail/根因_分析.md".to_string()),
+            "{tokens:?}"
+        );
+        assert!(tokens.contains(&"B107.md".to_string()), "{tokens:?}");
+        // The `./` prefix survives tokenization; the caller normalizes it.
+        assert!(
+            tokens.contains(&"./review/R_01.md".to_string()),
+            "{tokens:?}"
+        );
+    }
 }

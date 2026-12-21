@@ -35,16 +35,11 @@ pub const ARTIFACT_REGISTRY: &[u8] =
 
 pub static TEMPLATES: &[Asset] = &[
     tpl!("w1mer/ROADMAP.md"),
-    tpl!("w1mer/bug_reason/INDEX.md"),
     tpl!("w1mer/codebase/CONVENTIONS.md"),
     tpl!("w1mer/codebase/INDEX.md"),
     tpl!("w1mer/codebase/STACK.md"),
     tpl!("w1mer/codebase/STRUCTURE.md"),
     tpl!("w1mer/detail/CHANGES.md"),
-    tpl!("w1mer/detail/INDEX.md"),
-    tpl!("w1mer/performance/INDEX.md"),
-    tpl!("w1mer/results/INDEX.md"),
-    tpl!("w1mer/review/INDEX.md"),
 ];
 
 /// `(host, relative path inside the host's agent dir, bytes)`.

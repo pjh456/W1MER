@@ -155,7 +155,7 @@ fn tools() -> Value {
                     "all": {"type": "boolean", "description": "adopt: every unindexed *.md under path."},
                     "dry_run": {"type": "boolean", "description": "adopt: preview only."},
                     "include_referenced": {"type": "boolean", "description": "adopt: also move ROADMAP-referenced files."},
-                    "no_build": {"type": "boolean", "description": "adopt: skip the INDEX rebuild."},
+                    "no_build": {"type": "boolean", "description": "adopt: skip the doc graph rebuild."},
                 },
                 "required": ["action", "type"],
             },

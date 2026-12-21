@@ -62,7 +62,7 @@ Everything the Python CLI did, plus:
 | `doctor --verbose` | Default output aggregates the readiness backlog; `--verbose` lists every id. |
 | `list/show/commits --json` | Machine-readable views for orchestrators, editor plugins and CI. `list` returns tasks + typed entries; `show --files` returns add/delete counts; `commits` returns hash/subject. |
 | `list --full / --id <id>` | Read-budget guard for long ROADMAPs: the default task line is `id state <60-char title>`; `--full` restores the old view (star marker, defer column, untruncated titles); `--id <id>` prints one full row (title, doc, state, defer, effect), archived rows included. `--json` and the state filters are unchanged. |
-| `build` INDEX open/closed split | Generated INDEX files keep open entries on top and sink closed ones (schema `closed_states`, else `done`/`reviewed`/`fixed`) into a `## 已闭合` section. `list --type <series>` mirrors the split: open entries by default, `--all` for everything; `--json` is unchanged. |
+| `build` doc graph | Rewrites `.w1mer/doc_graph.json`: nodes are tasks and documents, edges come from ROADMAP `Doc` cells (`roadmap_doc`), frontmatter `task` (`frontmatter_task`) and doc-to-doc mentions (`body_ref`). The series INDEX files are retired — humans read via `list`/`brief`/`show`, scripts read the graph. `list --type <series>` keeps the open/closed split: open entries by default, `--all` for everything. |
 
 ### MCP server tools
 
@@ -109,8 +109,12 @@ cd w1mer && W1MER_CLI=../cli/target/release/w1mer python3 -m unittest discover -
 ```
 
 Verified against a real 985-row roadmap / 358-entry ledger: `list`, `status`,
-`re-rank` (byte-identical `ROADMAP.md`), `build` (byte-identical `INDEX.md`),
-`new`, `set`, `defer` all produce identical output. Intentional differences:
+`re-rank` (byte-identical `ROADMAP.md`), `new`, `set`, `defer` all produce
+identical output. Intentional differences:
+
+- `build` writes `.w1mer/doc_graph.json` instead of regenerating INDEX files
+  (the INDEX retirement), and `new`/`adopt` use pure-id filenames with the
+  six-field frontmatter contract.
 
 - `sync --apply` actually clears the delta list (the Python regex missed the
   template's blockquote lines and re-merged deltas forever).

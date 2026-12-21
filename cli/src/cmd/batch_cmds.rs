@@ -116,7 +116,7 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
     // The copy must finish before batch-start returns: the new implementer's
     // first build must not interleave with it.
     stage_artifacts(cwd, &mut st, args.task, &head)?;
-    // Batch boundaries are the safe place to catch up stale INDEX files:
+    // Batch boundaries are the safe place to catch up a stale doc graph:
     // `.w1mer/` is excluded from the dirty check, and agents routinely forget
     // the explicit `w1mer build` before committing.
     crate::cmd::build::build_inner_quiet(cwd, schema)?;
@@ -183,8 +183,8 @@ pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<
     entry.end = Some(head.clone());
     entry.ended = Some(now_iso());
     let warning = entry.annotate_delivery();
-    // Close the batch with every `.w1mer/*/INDEX.md` already up to date. The
-    // build writes only `.w1mer/`, which the dirty check above ignores.
+    // Close the batch with the doc graph already up to date. The build
+    // writes only `.w1mer/`, which the dirty check above ignores.
     crate::cmd::build::build_inner_quiet(cwd, schema)?;
     state::save_locked(cwd, &mut st)?;
     println!("batch-end {}  end={}", args.task, git.short(&head));

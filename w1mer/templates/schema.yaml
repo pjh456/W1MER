@@ -1,8 +1,10 @@
 # W1MER archive schema
 # Lives in .w1mer/ (self-contained: schema + state + content).
 # Types declare: directory, file-naming pattern, state machine.
-# Content files are the source of truth; INDEX files are `w1mer build` artifacts.
-# Filenames are pure ids (`<id>.md`); the title lives in frontmatter.
+# Content files are the source of truth; `w1mer build` emits
+# `.w1mer/doc_graph.json` — the series INDEX files are retired, so read the
+# archive through `w1mer list` / `brief` / `show`. Filenames are pure ids
+# (`<id>.md`); the title lives in frontmatter.
 
 types:
   task:

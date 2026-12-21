@@ -245,7 +245,7 @@ enum Cmd {
     /// Re-sort ROADMAP sections by (defer desc, id asc); closed rows sink
     #[command(name = "re-rank")]
     ReRank,
-    /// Regenerate all INDEX files
+    /// Rebuild .w1mer/doc_graph.json (the series INDEX files are retired)
     Build,
     /// Append one architecture-impact delta to detail/CHANGES.md
     Delta {

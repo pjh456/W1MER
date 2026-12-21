@@ -76,9 +76,10 @@ class CliTest(unittest.TestCase):
         self.assertTrue((detail / "01.md").exists())
         self.assertTrue((detail / "02.md").exists())
         self.run_cli("build")
-        index = (detail / "INDEX.md").read_text()
-        self.assertIn("| 01 | 测试A |", index)
-        self.assertIn("| 02 | 测试B |", index)
+        graph = json.loads((self.dir / ".w1mer" / "doc_graph.json").read_text())
+        titles = {n["id"]: n["title"] for n in graph["nodes"] if n["kind"] == "doc"}
+        self.assertEqual(titles["01"], "测试A")
+        self.assertEqual(titles["02"], "测试B")
 
     def test_parent_is_recorded_as_task_link(self):
         self.run_cli("new", "task", "--section", "perf", "--title", "父任务")
@@ -102,7 +103,9 @@ class CliTest(unittest.TestCase):
         text = adopted.read_text()
         self.assertIn("id: 231", text)
         self.assertIn("task: 231.14", text)
-        self.assertIn("| 231 |", (self.dir / ".w1mer" / "detail" / "INDEX.md").read_text())
+        graph = json.loads((self.dir / ".w1mer" / "doc_graph.json").read_text())
+        doc_ids = {n["id"] for n in graph["nodes"] if n["kind"] == "doc"}
+        self.assertIn("231", doc_ids)
 
     def test_adopt_dry_run_changes_nothing(self):
         legacy = self.dir / ".w1mer" / "detail" / "card.md"

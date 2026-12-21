@@ -1,12 +1,14 @@
 # W1MER — Document Archive
 
-The archive follows a **single-index + many-detail-files** pattern: each
-document type keeps its detail files as the source of truth and a generated
-INDEX for lookup. This pattern applies to any recurring document series —
-performance results, review reports, implementation outcomes, bug root causes.
+The archive is a **many-detail-files** pattern: each document type keeps its
+detail files (pure-id filenames, six-field frontmatter) as the source of
+truth. Humans read a series through `w1mer list` / `brief` / `show`; scripts
+read `.w1mer/doc_graph.json`, the graph `w1mer build` emits. This applies to
+any recurring document series — performance results, review reports,
+implementation outcomes, bug root causes.
 
 Agents interact with the archive **through the CLI**, never by hand-editing
-indexes.
+generated files.
 
 ## CLI reference
 
@@ -57,7 +59,7 @@ w1mer list [--type <type>] [--all|--todo/--done/--issue/--reviewed] [--json]
                                     # series default: open entries only, --all for all
 w1mer defer <task>                 # increment a task's defer counter (it was skipped)
 w1mer re-rank                      # re-sort sections by (defer desc, id asc); closed rows sink
-w1mer build                      # regenerate all INDEX files
+w1mer build                      # rebuild .w1mer/doc_graph.json (INDEX files retired)
 w1mer delta -m <module> "..."    # append one architecture-impact delta (dedupes)
 w1mer sync [--apply] [--json]   # compact deltas into per-module codebase docs
 w1mer gate [--phase batch_start|batch_end]   # run project gates on demand
@@ -220,17 +222,24 @@ completes the missing fields of a legacy doc: the id is derived from the
 filename prefix, the task from the ROADMAP `Doc` column; a task that cannot
 be inferred stays empty and `adopt` warns about it.
 
-## Single-direction index
+## The doc graph
 
-INDEX files are **build artifacts**: `w1mer build` regenerates them by
-scanning the content files. Content is the source of truth — never two-way
-markdown sync. Editing an INDEX by hand is overwritten at next build.
+`w1mer build` scans the content files and writes `.w1mer/doc_graph.json`;
+the series INDEX files are retired. Nodes are tasks (ROADMAP rows) and
+documents (every series entry); edges carry a `via` naming their source:
 
-Generated indexes split entries by state: open entries stay on top, closed
-ones sink into a `## 已闭合` section at the bottom. Closure comes from the
-frontmatter `state` field — a schema-declared `closed_states` set wins, else
-the built-in `done`/`reviewed`/`fixed` — and entries without a frontmatter
-state stay open. `list --type <series>` mirrors the same split.
+| `via` | Edge | Source |
+|---|---|---|
+| `roadmap_doc` | doc → task | the task's `Doc` cell resolves to the document |
+| `frontmatter_task` | doc → task | the document's frontmatter `task` field |
+| `body_ref` | doc → doc | the document's body mentions another document's path |
+
+`ROADMAP_ARCHIVE.md` rows and cold archives (tarballs) are not edge sources.
+Content is the source of truth — the graph is rebuilt from it on every
+`build`, never edited by hand. Closure comes from the frontmatter `state`
+field: a schema-declared `closed_states` set wins, else the built-in
+`done`/`reviewed`/`fixed`. `list --type <series>` mirrors the same split
+(open entries by default, `--all` for everything).
 
 ## Rolling hierarchical IDs
 

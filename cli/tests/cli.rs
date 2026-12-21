@@ -189,7 +189,7 @@ fn w1mer_is_a_nested_repo_that_commits_every_mutation() {
     assert!(
         f.w1mer_log()
             .lines()
-            .any(|l| l.starts_with("build: regen ")),
+            .any(|l| l.starts_with("build: doc_graph ")),
         "{}",
         f.w1mer_log()
     );
@@ -379,19 +379,25 @@ fn show_brief_is_three_lines() {
 }
 
 #[test]
-fn index_splits_open_and_closed_and_list_defaults_to_open() {
+fn doc_graph_nodes_carry_states_and_list_defaults_to_open() {
     let f = Fixture::new();
     f.ok(&["new", "bug", "--title", "还开着"]);
     f.ok(&["new", "bug", "--title", "已经修好"]);
     f.ok(&["set", "bug", "B002", "--state", "fixed"]);
     f.ok(&["build"]);
 
-    let idx = f.read(".w1mer/bug_reason/INDEX.md");
-    assert!(idx.contains("## 已闭合"), "{idx}");
-    let split = idx.find("## 已闭合").unwrap();
-    assert!(idx[..split].contains("B001"), "{idx}");
-    assert!(!idx[..split].contains("B002"), "{idx}");
-    assert!(idx[split..].contains("B002"), "{idx}");
+    let graph: serde_json::Value = serde_json::from_str(&f.read(".w1mer/doc_graph.json")).unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    let state_of = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| n["kind"] == "doc" && n["id"] == id)
+            .and_then(|n| n["state"].as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(state_of("B001"), "open");
+    assert_eq!(state_of("B002"), "fixed");
 
     // The human list view mirrors the split: closed entries sink by default.
     let list = f.ok(&["list", "--type", "bug"]);
@@ -532,20 +538,20 @@ fn sub_batch_requires_a_fixer_only() {
 }
 
 #[test]
-fn batch_end_rebuilds_stale_indexes() {
+fn batch_end_rebuilds_stale_doc_graph() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
     f.ok(&["batch-start", "01"]);
     f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
     assert!(
-        !f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
-        "fixture INDEX should still be stale before batch-end"
+        !f.read(".w1mer/doc_graph.json").contains("detail/01.md"),
+        "fixture graph should still be stale before batch-end"
     );
 
     f.ok(&["batch-end", "01"]);
     assert!(
-        f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
-        "batch-end did not rebuild detail/INDEX.md"
+        f.read(".w1mer/doc_graph.json").contains("detail/01.md"),
+        "batch-end did not rebuild doc_graph.json"
     );
 }
 
@@ -618,18 +624,13 @@ fn domain_order_applies_to_custom_type_prefixes() {
         "  detail:\n",
         "  plan:\n    dir: \"plans\"\n    id: \"PLAN_{domain}_{seq:02}\"\n    file: \"{id}.md\"\n    index: [id, title, state]\n    states: [draft, done]\n    domains: [gc, api]\n\n  detail:\n",
     );
-    f.write(
-        ".w1mer/plans/INDEX.md",
-        "# Plans\n\n| ID | Title | State |\n|----|-------|-------|\n<!-- w1mer:rows -->\n<!-- /w1mer:rows -->\n",
-    );
     // Create `api` first so only the declared domain order can put `gc` on top.
     f.ok(&["new", "plan", "--domain", "api", "--title", "接口"]);
     f.ok(&["new", "plan", "--domain", "gc", "--title", "回收"]);
-    f.ok(&["build"]);
-    let index = f.read(".w1mer/plans/INDEX.md");
-    let gc = index.find("PLAN_gc_01").expect("gc row missing");
-    let api = index.find("PLAN_api_01").expect("api row missing");
-    assert!(gc < api, "declared domain order ignored:\n{index}");
+    let list = f.ok(&["list", "--type", "plan"]);
+    let gc = list.find("PLAN_gc_01").expect("gc row missing");
+    let api = list.find("PLAN_api_01").expect("api row missing");
+    assert!(gc < api, "declared domain order ignored:\n{list}");
 }
 
 #[test]
@@ -1366,7 +1367,7 @@ fn doctor_flags_closed_parent_with_open_child() {
 }
 
 #[test]
-fn doctor_fix_repairs_parent_contradictions_and_rebuilds_indexes() {
+fn doctor_fix_repairs_parent_contradictions_and_rebuilds_the_graph() {
     let f = Fixture::new();
     // Tree 1: closed parent with an open child.
     f.ok(&["new", "task", "--section", "perf", "--title", "父一"]);
@@ -1376,11 +1377,11 @@ fn doctor_fix_repairs_parent_contradictions_and_rebuilds_indexes() {
     f.ok(&["new", "task", "--section", "perf", "--title", "父二"]);
     f.ok(&["new", "task", "--parent", "02", "--title", "子二"]);
     f.ok(&["set", "task", "02.1", "--state", "done", "--no-auto-close"]);
-    // `new` does not rebuild INDEX files, so detail/INDEX.md stays stale.
+    // `new` does not rebuild the graph, so it stays stale until `doctor --fix`.
     f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
     assert!(
-        !f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
-        "fixture INDEX is not stale"
+        !f.exists(".w1mer/doc_graph.json"),
+        "fixture graph should not exist yet"
     );
 
     let before = f.ok(&["doctor", "--verbose"]);
@@ -1403,8 +1404,8 @@ fn doctor_fix_repairs_parent_contradictions_and_rebuilds_indexes() {
     );
     assert!(road.contains("| 02 | 父二 | — | done |"), "{road}");
     assert!(
-        f.read(".w1mer/detail/INDEX.md").contains("| 01 |"),
-        "doctor --fix did not rebuild detail/INDEX.md"
+        f.read(".w1mer/doc_graph.json").contains("detail/01.md"),
+        "doctor --fix did not rebuild doc_graph.json"
     );
 
     let after = f.ok(&["doctor", "--verbose"]);
