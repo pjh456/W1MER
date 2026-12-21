@@ -36,6 +36,8 @@ struct Cli {
 enum Cmd {
     /// Scaffold .w1mer/ from templates embedded in this binary
     Init,
+    /// Run the stdio MCP server (JSON-RPC 2.0) exposing the archive as tools
+    Mcp,
     /// Scaffold .w1mer/artifact_registry.yaml (the batch-start copy rules)
     #[command(name = "artifact-init")]
     ArtifactInit,
@@ -316,6 +318,10 @@ fn real_main() -> Result<i32> {
             cmd::init::run(&cwd)?;
             return Ok(0);
         }
+        Cmd::Mcp => {
+            cmd::mcp::run()?;
+            return Ok(0);
+        }
         Cmd::Install {
             host,
             no_cli,
@@ -358,6 +364,7 @@ fn real_main() -> Result<i32> {
 
     match &cli.cmd {
         Cmd::Init | Cmd::Install { .. } => unreachable!(),
+        Cmd::Mcp => unreachable!(),
         Cmd::ArtifactInit => cmd::artifact::run_init(&cwd)?,
         Cmd::BatchStart {
             task,

@@ -11,6 +11,7 @@ pub mod gate;
 pub mod init;
 pub mod install;
 pub mod list;
+pub mod mcp;
 pub mod new;
 pub mod roadmap_cmds;
 pub mod scheduler;
