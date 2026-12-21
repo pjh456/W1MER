@@ -70,6 +70,14 @@ scheduling commands that have no MCP tool (`next`, `doctor`, `re-rank`,
 - `batch-start` refuses to reopen a closed id or to change an existing task's
   recorded batch type. A repair always gets a fresh sub-id from `next`;
   `ensure` keeps the recorded type and warns if the caller asked for another.
+  **Empty incomplete retry**: a closed main batch recorded
+  `delivered_by: incomplete` with no commits (`base == end`), whose task is
+  still open in the task tree, may be restarted under the same id with
+  `w1mer batch-start <task>`. The ledger entry is reset (fresh base, no role
+  joins, cleared delivery markers) so the relaunched implementer redoes the
+  task. An incomplete batch with committed work (`base != end`), a completed
+  batch, a different batch type, or a closed task still keeps the refusal and
+  must go through a fresh repair sub-batch.
 - `w1mer status` when in doubt about where the batch is.
 
 **Sub-agents** (reviewer / implementer / explorer / fixer):
@@ -84,9 +92,11 @@ scheduling commands that have no MCP tool (`next`, `doctor`, `re-rank`,
 **Completeness gate**: `batch-start` refuses to leave a task whose expected
 roles did not all `role-join` (main: reviewer, implementer, explorer; sub:
 fixer). This is what makes a dropped implementer *visible*: the next
-`batch-start` blocks with `INCOMPLETE (missing roles: implementer)`. The only
-way past an incomplete task is a repair sub-batch on its sub-id (`05` →
-`05.1`), which the gate allows.
+`batch-start` blocks with `INCOMPLETE (missing roles: implementer)`. The way
+past an incomplete task with committed work is a repair sub-batch on its
+sub-id (`05` → `05.1`), which the gate allows; an empty incomplete main batch
+with no commits can instead be retried under the same id when its task is
+still open (see the empty incomplete retry above).
 
 **Recovery is legal.** A main batch may be finished by a **fixer** after its
 implementer drops out. The CLI accepts `role-join <task> fixer` on a main

@@ -528,6 +528,118 @@ fn batch_start_rejects_type_mismatch_and_closed_reuse() {
 }
 
 #[test]
+fn empty_incomplete_main_batch_can_restart() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "implementer"]);
+    let started: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    let base = started["tasks"]["01"]["base"].as_str().unwrap().to_string();
+
+    let out = f.run(&["batch-end", "01"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("INCOMPLETE"), "{stderr}");
+    let closed: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    assert_eq!(closed["tasks"]["01"]["end"].as_str(), Some(base.as_str()));
+    assert_eq!(
+        closed["tasks"]["01"]["delivered_by"].as_str(),
+        Some("incomplete")
+    );
+
+    // The empty incomplete main batch can be retried under the same id.
+    f.ok(&["batch-start", "01"]);
+    let status = f.ok(&["status"]);
+    assert!(status.contains("current: 01"), "{status}");
+    assert!(status.contains("IN PROGRESS"), "{status}");
+    assert!(!status.contains("delivered_by:"), "{status}");
+    let reset: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    let entry = &reset["tasks"]["01"];
+    assert!(entry["end"].is_null(), "{entry}");
+    assert!(entry["ended"].is_null(), "{entry}");
+    assert!(entry["delivered_by"].is_null(), "{entry}");
+    assert!(entry["missing_roles"].is_null(), "{entry}");
+    assert!(entry["also_joined"].is_null(), "{entry}");
+    assert_eq!(entry["base"].as_str(), Some(base.as_str()), "{entry}");
+    assert_eq!(
+        entry["artifacts_copied"].as_str(),
+        Some(base.as_str()),
+        "{entry}"
+    );
+    for role in ["reviewer", "implementer", "explorer"] {
+        assert_eq!(entry["roles"][role]["joined"], false, "{role}: {entry}");
+    }
+
+    // A normal retry gathers all roles and closes complete.
+    for role in ["reviewer", "implementer", "explorer"] {
+        f.ok(&["role-join", "01", role]);
+    }
+    f.write("work.txt", "done\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: work"]);
+    f.ok(&["batch-end", "01"]);
+    let status = f.ok(&["status"]);
+    assert!(status.contains("COMPLETE"), "{status}");
+    assert!(!status.contains("delivered_by:"), "{status}");
+}
+
+#[test]
+fn incomplete_main_batch_with_commits_still_requires_sub_batch() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "implementer"]);
+    f.write("work.txt", "half done\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "wip: work"]);
+
+    let out = f.run(&["batch-end", "01"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("INCOMPLETE"), "{stderr}");
+    let closed: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    assert_ne!(closed["tasks"]["01"]["base"], closed["tasks"]["01"]["end"]);
+    assert_eq!(
+        closed["tasks"]["01"]["delivered_by"].as_str(),
+        Some("incomplete")
+    );
+
+    // Committed work cannot be discarded by restarting the same id.
+    let err = f.fail(&["batch-start", "01"]);
+    assert!(err.contains("already closed"), "{err}");
+    // The supported repair path is still a fresh sub-batch.
+    f.ok(&["batch-start", "01.1", "--type", "sub"]);
+    let status = f.ok(&["status"]);
+    assert!(status.contains("current: 01.1"), "{status}");
+}
+
+#[test]
+fn completed_or_closed_batch_still_refuses_reopen() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    full_batch(&f, "01", "main");
+    f.write("work.txt", "done\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: one"]);
+    f.ok(&["batch-end", "01"]);
+    let err = f.fail(&["batch-start", "01"]);
+    assert!(err.contains("already closed"), "{err}");
+
+    // An empty incomplete record on a task that is already closed also stays
+    // closed: only an open task may be retried.
+    f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
+    f.ok(&["batch-start", "02"]);
+    f.ok(&["role-join", "02", "implementer"]);
+    let out = f.run(&["batch-end", "02"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("INCOMPLETE"), "{stderr}");
+    f.ok(&["set", "task", "02", "--state", "done"]);
+    let err = f.fail(&["batch-start", "02"]);
+    assert!(err.contains("already closed"), "{err}");
+}
+
+#[test]
 fn ensure_warns_when_the_recorded_type_wins() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);

@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::git::Git;
 use crate::schema::Schema;
-use crate::state::{self, BatchType, RoleInfo, State};
+use crate::state::{self, BatchType, RoleInfo, State, TaskEntry};
 use crate::util::now_iso;
 use crate::wstore;
 
@@ -124,14 +124,40 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
 
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
+    let mut reset_retry = false;
     if let Some(entry) = st.tasks.get(args.task) {
         if entry.end.is_some() {
-            bail!(
-                "task {} is already closed (end set); repair it via a new sub-id instead",
-                args.task
-            );
-        }
-        if entry.kind != args.kind {
+            // Retry exception: a closed incomplete batch with no commits
+            // (`base == end`) and an open task in the task tree may be
+            // restarted under the same id. This is the clean-tree interrupt
+            // recovery path: relaunching the implementer redoes the task.
+            // An incomplete batch with committed work, a completed batch, a
+            // type mismatch, or a task that is no longer open still needs a
+            // fresh sub-batch id so the old ledger record stays immutable.
+            let task_still_open = {
+                let task_def = schema.types.get("task");
+                crate::cmd::roadmap_cmds::task_status(cwd, args.task)
+                    .as_deref()
+                    .map(|s| {
+                        task_def
+                            .map(|t| t.is_open_state(s))
+                            .unwrap_or(matches!(s, "todo" | "issue"))
+                    })
+                    .unwrap_or(false)
+            };
+            let retryable = entry.kind == args.kind
+                && entry.delivered_by.as_deref() == Some("incomplete")
+                && entry.base.is_some()
+                && entry.base == entry.end
+                && task_still_open;
+            if !retryable {
+                bail!(
+                    "task {} is already closed (end set); repair it via a new sub-id instead",
+                    args.task
+                );
+            }
+            reset_retry = true;
+        } else if entry.kind != args.kind {
             bail!(
                 "task {} is already recorded as a {} batch; requested {} — \
                  use the recorded type, or repair it via a new sub-id",
@@ -140,6 +166,13 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
                 args.kind.as_str()
             );
         }
+    }
+    if reset_retry {
+        // Discard all role joins and delivery markers so the new attempt must
+        // gather its expected roles again; `start_task` then records the fresh
+        // base at the current HEAD.
+        st.tasks
+            .insert(args.task.to_string(), TaskEntry::new(args.kind));
     }
     // The gate runs inside start_task and may refuse; only persist on success.
     state::start_task(&mut st, args.task, args.kind, &head, true)?;

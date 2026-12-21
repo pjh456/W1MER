@@ -80,7 +80,10 @@ intact when the orchestrator is compacted):
   roles did not join — a dropped implementer is exposed at the next boundary.
   A main batch may still be **finished by a fixer**; `role-join <task> fixer`
   is accepted and `batch-end` records `delivered_by: fixer` (warning, not a
-  failure).
+  failure). If a main batch closes `delivered_by: incomplete` with no commits
+  (`base == end`) and its task is still open, `batch-start <task>` may retry
+  the same id with a fresh ledger entry (relaunching the implementer); an
+  incomplete batch with committed work still needs a fresh repair sub-id.
 - Batch boundaries are also **working-tree boundaries**: `batch-start` and
   `batch-end` refuse a dirty tree unless `--allow-dirty`, so `end` never points
   at a commit older than the work. `ensure` deliberately has no such check —
@@ -244,9 +247,9 @@ directory and no Python. `w1mer/scripts/w1mer.py` is frozen as the historical
 reference and parity harness; it is not a feature-complete fallback.
 
 **Skill/binary drift**: the skill text and the binary are distributed
-separately. This skill targets `w1mer >= 0.5.1`; bump this number in the same
+separately. This skill targets `w1mer >= 0.5.2`; bump this number in the same
 commit that bumps `cli/Cargo.toml`. At session start run
-`w1mer require --min 0.5.1`; an `unknown command` error or a failing `require`
+`w1mer require --min 0.5.2`; an `unknown command` error or a failing `require`
 means the installed binary is stale and must be upgraded before any
 orchestration work.
 
