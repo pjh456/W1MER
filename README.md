@@ -47,13 +47,13 @@ w1mer roadmap export            # regenerate ROADMAP.md from the .w1mer/tasks/ t
 w1mer lint                      # check task-side docs against their role templates
 w1mer doctor                    # archive / install / roadmap health
 w1mer archive                   # move closed task trees into tasks_archive/
-w1mer require --min 0.5.0       # fail on a stale binary
+w1mer require --min 0.5.1       # fail on a stale binary
 ```
 
 The skill text itself still installs into your harness's skill directory —
 e.g. `npx skills add pjh456/w1mer -a opencode -g`, or copy `w1mer/` to
 `~/.agents/skills/w1mer/`. The CLI and the skill are versioned together: run
-`w1mer require --min 0.5.0` (the version this skill targets) at session start.
+`w1mer require --min 0.5.1` (the version this skill targets) at session start.
 
 The full surface and the optional schema keys (`gates`, `show_exclude`,
 `frozen_sections`, `min_cli`) are in [`cli/README.md`](cli/README.md). The

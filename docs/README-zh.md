@@ -37,13 +37,13 @@ w1mer roadmap export            # 从 .w1mer/tasks/ 任务树重新生成 ROADMA
 w1mer lint                      # 按角色模板检查任务侧文档
 w1mer doctor                    # 档案 / 安装 / 路线图健康检查
 w1mer archive                   # 把已关闭任务树搬进 tasks_archive/
-w1mer require --min 0.5.0       # 拦住过期二进制
+w1mer require --min 0.5.1       # 拦住过期二进制
 ```
 
 skill 文本本身仍要装进宿主的 skill 目录——例如
 `npx skills add pjh456/w1mer -a opencode -g`，或把 `w1mer/` 复制到
 `~/.agents/skills/w1mer/`。CLI 与 skill 一起发版：会话开始时跑
-`w1mer require --min 0.5.0`（本 skill 对应的版本）。
+`w1mer require --min 0.5.1`（本 skill 对应的版本）。
 
 完整命令面与可选 schema 键（`gates`、`show_exclude`、`frozen_sections`、
 `min_cli`）见 [`cli/README.md`](../cli/README.md)。原
@@ -129,7 +129,7 @@ Explorer（探索者）：调查下一任务（只读，写方案）
 
 *与其让 AI 读不断追加的单一文档，不如以任务树作为事实源，让每个任务携带自己的方案、审查与结果文档。*
 
-从 0.5.0 起，`.w1mer/tasks/` 是任务事实源：每个任务一个目录，每一层都放一个 `task.toml`（`05.1` 位于 `tasks/05/1/task.toml`）。`ROADMAP.md` 与 `ROADMAP_ARCHIVE.md` 是只读导出视图，由 `w1mer roadmap export` 重新生成；它们的表格格式只由一次性的 `w1mer roadmap migrate` 解析。任务侧文档（`plan.md`、`review.md`、`results.md`）与 `task.toml` 放在同一任务目录内，用 `w1mer new plan|review|results --parent <task>` 创建骨架，并由 `w1mer lint` 按角色模板检查。
+从 0.5.0 起，`.w1mer/tasks/` 是任务事实源：每个任务一个目录，每一层都放一个 `task.toml`（`05.1` 位于 `tasks/05/1/task.toml`）。`ROADMAP.md` 与 `ROADMAP_ARCHIVE.md` 是只读导出视图，由 `w1mer roadmap export` 重新生成；它们的表格格式只由一次性的 `w1mer roadmap migrate` 解析。任务侧文档（`plan.md`、`review.md`、`results.md`）与 `task.toml` 放在同一任务目录内，用 `w1mer new plan|review|results --parent <task>` 创建骨架，并由 `w1mer lint` 按角色模板检查。 <!-- docs-drift: historical-version -->
 
 旧的系列目录已经退役：`w1mer relocate --plan` 与 `--apply` 把它们搬进任务树（领域日志与无归属文档落到 `.w1mer/docs/`），`w1mer retitle` 则把旧文档迁移到纯编号文件名加六字段 frontmatter 的契约。同一套档案还通过 `w1mer mcp` 标准输入输出服务器暴露为七个工具，因此 Agent 通过 CLI 或 MCP 操作，而不是手改生成文件。
 
