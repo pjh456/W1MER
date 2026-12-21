@@ -80,6 +80,19 @@ enum Cmd {
         #[arg(long)]
         skip_gates: bool,
     },
+    /// Check a task's end commit out into .w1mer/snapshots/<task> (reader source tree)
+    Snapshot {
+        task: String,
+        /// Remove the worktrees of closed tasks
+        #[arg(long)]
+        prune: bool,
+    },
+    /// Run cargo with an isolated CARGO_TARGET_DIR (reader builds)
+    Cargo {
+        /// Arguments passed through to cargo
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Idempotently make this task current (sub-agent startup)
     Ensure {
         task: String,
@@ -374,6 +387,8 @@ fn real_main() -> Result<i32> {
                 skip_gates: *skip_gates,
             },
         )?,
+        Cmd::Snapshot { task, prune } => cmd::snapshot::run_snapshot(&cwd, task, *prune)?,
+        Cmd::Cargo { args } => return cmd::cargo::run_cargo(args),
         Cmd::Ensure { task, kind } => cmd::batch_cmds::run_ensure(
             &cwd,
             &StartArgs {

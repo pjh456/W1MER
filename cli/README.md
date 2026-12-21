@@ -36,7 +36,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 init | install | doctor | build | sync | archive | artifact-init
 new | adopt | set | list | defer | re-rank
 batch-start | batch-end | ensure | role-join | status | next | brief
-show | commits | gate | require
+show | commits | snapshot | cargo | gate | require
 ```
 
 Everything the Python CLI did, plus:
@@ -47,6 +47,8 @@ Everything the Python CLI did, plus:
 | `brief` | Hard-budget (<= 200 lines) status card for sub-agent startup: current batch state, open-task counts per section, the 10 oldest open tasks, and the CI push counter when `.w1mer/ci_push_state.json` exists. Self-contained, so it replaces reading ROADMAP + HANDOFF + STATE together. |
 | `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
 | `artifact-init` + batch-start copy | Scaffolds `.w1mer/artifact_registry.yaml`: copy rules (`src` glob, file filter, `dest`, `on_empty`) that `batch-start` evaluates synchronously to stage the committed build's artifacts (test binaries, ...) for the readers. One generation per destination; `ensure` re-entry never re-copies (the ledger records the base commit). `doctor` validates the parse; unknown keys warn, never block. |
+| `snapshot <task> [--prune]` | Checks the task's end commit out into `.w1mer/snapshots/<task>` (a git worktree) — the reader's stable source tree. Idempotent while the commit matches; `--prune` removes closed tasks' worktrees. |
+| `cargo <args>` | Runs cargo with an isolated `CARGO_TARGET_DIR` (`/tmp/w1mer-reader-target` unless the caller set one), so a reader's rebuild never interleaves with the implementer's shared `target/`. |
 | `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
 | `show --files / --all-files / --lines / show_exclude` | Protects the reviewer's read budget: lists changed paths, hides lockfiles/generated blobs by default (`--all-files` to see them), and slices a file to `A:B`. |
 | `show --brief` | Three-line batch summary: task + title, state + the first Effect sentence (cut at 120 characters), and the `base..end` commit count. The skim form of `show` for reviewers going through many tasks. |

@@ -9,9 +9,9 @@ them by `scripts/gen_hosts.py` (never hand-edit the generated copies).
 
 | Role | Duty | Permission | Output |
 |------|------|-----------|--------|
-| **Reviewer** | Re-review the task completed last batch, based on **git-committed** code | read-only: code, git history, tests **not run**, no build tools | review doc |
+| **Reviewer** | Re-review the task completed last batch, based on **git-committed** code | reads committed state: artifact binaries, source snapshots, isolated rebuilds via `w1mer cargo` | review doc |
 | **Implementer** | Complete the current task; compile & commit | read + write + compile + commit | code + commit + results |
-| **Explorer** | Investigate the next task, write a plan | read-only, no build tools | plan doc |
+| **Explorer** | Investigate the next task, write a plan | read-only; rebuilds only via `w1mer cargo` (isolated target) | plan doc |
 | **Fixer** | Fix review issues / finish half-done work (sub-batch or main-batch recovery) | read + write + compile + commit | code + commit + updated review doc |
 
 ## Permissions (host adapters)
@@ -22,10 +22,13 @@ broad rules come first and exceptions last).
 
 - **No `ask` in unattended subagents.** A subagent cannot answer a prompt; an
   `ask` rule silently stalls the batch. Use `allow` + explicit `deny` rules.
-- **Readers** get a broad shell but deny everything that compiles or mutates:
-  build/test/format commands (`cargo build/check/test/nextest/clippy/fmt/
-  doc/expand/asm/public-api`, `make`, `cmake`, `ninja`, `rustc`, ...), git
-  writes (`commit`, `add`, `merge`, `rebase`, ...), and irreversible commands.
+- **Readers** get a broad shell but deny everything that writes the shared
+  state: raw build commands (`cargo build/check/test/nextest/clippy/fmt/
+  doc/expand/asm/public-api`, `make`, `cmake`, `ninja`, `rustc`, ...) write
+  the implementer's shared `target/`; so do git writes (`commit`, `add`,
+  `merge`, `rebase`, ...) and irreversible commands. Rebuilds go through
+  `w1mer cargo`, which injects an isolated `CARGO_TARGET_DIR`; the test
+  binaries `batch-start` copied per the artifact registry run directly.
   Their `edit` rules allow only `.w1mer/**` (never `STATE.json` or `.git/`).
 - **Writers** get shell + compile + commit, but deny `git push`, history
   rewrites, `rm -rf`, `sudo`, `cargo publish/clean/install`, and direct edits
@@ -75,8 +78,11 @@ the completeness gate.
 
 - **Review basis is git-committed code, never working-tree half-done work.**
   If the work isn't committed, there is nothing to review yet.
-- Read-only: reads code and git history, writes the review doc. **Does not
-  compile or run tests** — the implementer self-tests before committing.
+- Read-only against the working tree: writes the review doc only. Tests the
+  **committed** build: runs the test binaries `batch-start` copied per
+  `.w1mer/artifact_registry.yaml`, reads source at the end commit via
+  `w1mer snapshot <task>`, and rebuilds with `w1mer cargo` (isolated
+  `CARGO_TARGET_DIR`) when the artifacts alone are not enough.
 - In every main batch, also records a short **architecture-impact note** in
   the review doc (what changed, which contracts moved).
 - Review conclusions must **not** rely on the changed code self-verifying:

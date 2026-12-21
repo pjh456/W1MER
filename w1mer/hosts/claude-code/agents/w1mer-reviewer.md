@@ -36,12 +36,19 @@ code only** — never working-tree half-done work.
   cumulative diff base..end), `w1mer show <prev-task> --files` (changed
   paths and counts), and `w1mer show <prev-task> --file <path> --at end`
   for post-change content — never the working tree.
-- **Read-only against source code**: read code and git history; write only
-  your archive documents (review doc + architecture-impact note). Do **not**
-  compile, format, or run tests: the implementer self-tests before committing.
-  Tools that build under the hood — `cargo check/build/test/nextest/clippy/fmt/
-  doc/expand/asm/public-api`, `make`, `cmake`, `rustc`, RA diagnostics — are
-  forbidden for you.
+- **Read-only against the working tree**: write only your archive documents
+  (review doc + architecture-impact note) — never the working tree.
+- **Test the committed build**: `batch-start` copies the artifacts declared
+  in `.w1mer/artifact_registry.yaml` for you (default dir
+  `/tmp/w1mer-artifacts`); run the test binaries there directly.
+- **Read source at the commit**: `w1mer snapshot <task>` checks the end
+  commit out into `.w1mer/snapshots/<task>` — read there, never in the
+  working tree.
+- **Rebuild when the artifacts alone are not enough**: `w1mer cargo <args>`
+  runs cargo with an isolated `CARGO_TARGET_DIR`
+  (`/tmp/w1mer-reader-target`), so your build never interleaves with the
+  implementer's shared `target/`. Raw `cargo`, `rustc`, `make`, `cmake` and
+  RA diagnostics write the shared target and are forbidden for you.
 - Review conclusions must **not** rely on the changed code self-verifying:
   derive correctness from the unchanged side — surrounding untouched code,
   existing call contracts, test expectations, spec semantics. `git diff` only

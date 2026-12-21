@@ -18,11 +18,14 @@ Explorer     investigates the next task                 (read-only)
 ```
 
 - **Single-writer exclusivity**: the implementer is the only agent that
-  compiles and commits. No other agent builds or runs tests while it works.
+  commits and the owner of the shared `target/`. Readers do not build into
+  it: they test the binaries `batch-start` copied per the artifact registry,
+  read source at the end commit via `w1mer snapshot`, and rebuild only
+  through `w1mer cargo` (isolated `CARGO_TARGET_DIR`).
 - The reviewer's re-review targets the **previously committed** task, not the
   current implementer's work-in-progress.
-- The explorer is read-only and never touches the compiler, so it can share
-  the batch with the implementer freely.
+- The explorer is read-only (rebuilds only through `w1mer cargo`), so it can
+  share the batch with the implementer freely.
 
 ### Sub batch
 
@@ -96,6 +99,9 @@ a batch never does.
 base|end` reads a file at an endpoint. The Reviewer reads `end`; the Explorer
 reads `base`. Both read git objects, never the working tree — so the
 implementer's in-flight edits are invisible to them.
+`w1mer snapshot <task>` checks the end commit out into
+`.w1mer/snapshots/<task>` — the reviewer's stable source tree for
+whole-file reading; `--prune` clears closed tasks' worktrees.
 
 **Batch boundary ritual** (after `batch-end`, before the next
 `batch-start`):

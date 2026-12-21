@@ -1549,6 +1549,108 @@ fn doctor_warns_on_broken_registry_without_failing() {
     assert!(out.contains("future_key"), "{out}");
 }
 
+#[test]
+fn snapshot_checks_out_end_commit_and_prunes_closed_tasks() {
+    let f = Fixture::new();
+    f.write("src.txt", "v1");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: v1"]);
+    full_batch(&f, "01", "main");
+    f.write("src.txt", "v2");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: v2"]);
+    f.ok(&["batch-end", "01"]);
+
+    let out = f.ok(&["snapshot", "01"]);
+    let path = out.trim().to_string();
+    assert!(path.ends_with(".w1mer/snapshots/01"), "{path}");
+    assert_eq!(f.read(".w1mer/snapshots/01/src.txt"), "v2");
+
+    // Idempotent: same commit checked out → same path, no error.
+    let again = f.ok(&["snapshot", "01"]);
+    assert_eq!(again.trim(), path);
+
+    // A worktree at the wrong commit is rebuilt at the end commit.
+    let base = String::from_utf8_lossy(
+        &std::process::Command::new("git")
+            .args(["rev-parse", "HEAD~1"])
+            .current_dir(f.path())
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_string();
+    let st = std::process::Command::new("git")
+        .args(["checkout", "--detach", "--quiet", &base])
+        .current_dir(f.path().join(".w1mer/snapshots/01"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    assert_eq!(f.read(".w1mer/snapshots/01/src.txt"), "v1");
+    f.ok(&["snapshot", "01"]);
+    assert_eq!(f.read(".w1mer/snapshots/01/src.txt"), "v2");
+
+    // An in-progress task has no end commit to snapshot.
+    f.ok(&["batch-start", "02"]);
+    let err = f.fail(&["snapshot", "02"]);
+    assert!(err.contains("in progress"), "{err}");
+
+    // --prune removes the closed task's worktree; the open one stays.
+    f.ok(&["snapshot", "01", "--prune"]);
+    assert!(!f.path().join(".w1mer/snapshots/01").exists());
+}
+
+#[test]
+fn cargo_wrapper_injects_isolated_target_dir() {
+    let f = Fixture::new();
+    // A fake cargo that prints the env var it was exec'd with.
+    let bin = f.path().join("fakebin");
+    std::fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
+    {
+        std::fs::write(bin.join("cargo"), "#!/bin/sh\necho \"$CARGO_TARGET_DIR\"\n").unwrap();
+        set_exec(&bin.join("cargo"));
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(bin.join("cargo.cmd"), "@echo %CARGO_TARGET_DIR%\r\n").unwrap();
+    }
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let path = format!(
+        "{}{sep}{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let out = f
+        .cmd()
+        .env("PATH", &path)
+        .args(["cargo", "--version"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("w1mer-reader-target"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    // An explicitly set CARGO_TARGET_DIR wins over the injected default.
+    let out = f
+        .cmd()
+        .env("PATH", &path)
+        .env("CARGO_TARGET_DIR", "/custom")
+        .args(["cargo", "nextest", "run"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("/custom"));
+}
+
 #[allow(dead_code)]
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());

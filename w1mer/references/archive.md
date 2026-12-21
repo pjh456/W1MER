@@ -43,6 +43,8 @@ w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
                                    # --brief: 3 lines (task+title, state+first
                                    # effect sentence, base..end commit count)
 w1mer commits <task> [--json]                # commits in base..end (archive-aware)
+w1mer snapshot <task> [--prune]              # check the end commit into .w1mer/snapshots/<task>
+w1mer cargo <args...>                        # cargo with an isolated CARGO_TARGET_DIR (reader builds)
 w1mer next [--json]                          # main table, or sub target+batch id
 w1mer brief                                # status card for sub-agent startup:
                                            # batch state, open tasks per section,
