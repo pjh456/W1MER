@@ -4,6 +4,7 @@
 //! skill directory layout — the same binary works on every migrated machine.
 
 use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 use crate::assets;
@@ -92,6 +93,10 @@ pub fn run(args: &InstallArgs) -> Result<()> {
                 Some(d) => println!("[{h}] {}  <- embedded agent definitions", d.display()),
                 None => println!("[{h}] (HOME unset; cannot resolve target)"),
             }
+            match mcp_config_path(h) {
+                Some(p) => println!("[{h}] {}  <- mcp server config", p.display()),
+                None => println!("[{h}] mcp: (HOME unset; cannot resolve config)"),
+            }
         }
         if !args.no_cli {
             let target = args
@@ -141,6 +146,7 @@ pub fn run(args: &InstallArgs) -> Result<()> {
                 "would install {changed} agent(s) into {} ({same} unchanged)",
                 dest.display()
             );
+            register_mcp(h, true)?;
             continue;
         }
         std::fs::create_dir_all(&dest)?;
@@ -154,6 +160,7 @@ pub fn run(args: &InstallArgs) -> Result<()> {
             n += 1;
         }
         println!("installed {n} agent(s) -> {}", dest.display());
+        register_mcp(h, false)?;
     }
 
     if !args.no_cli {
@@ -175,6 +182,160 @@ fn exe_name() -> &'static str {
     } else {
         "w1mer"
     }
+}
+
+// ---------------------------------------------------------------------------
+// MCP server registration
+// ---------------------------------------------------------------------------
+
+/// The config file each host reads the `w1mer mcp` server from. claude-code
+/// only reads project-scoped MCP config (`.mcp.json` in the project root),
+/// so that one is cwd-based; the other two are user-global.
+fn mcp_config_path(host: &str) -> Option<PathBuf> {
+    match host {
+        "opencode" => Some(crate::util::home_dir()?.join(".config/opencode/opencode.json")),
+        "claude-code" => Some(std::env::current_dir().ok()?.join(".mcp.json")),
+        "codex" => Some(crate::util::home_dir()?.join(".codex/config.toml")),
+        _ => None,
+    }
+}
+
+/// Register the server in the host's config, preserving every existing key
+/// (only the `w1mer` entry of the MCP section is added or refreshed).
+/// Returns whether the file was written. An unparseable existing config is
+/// reported and skipped rather than overwritten: losing the user's config is
+/// worse than a missing server entry.
+fn register_mcp(host: &str, dry_run: bool) -> Result<bool> {
+    let Some(path) = mcp_config_path(host) else {
+        eprintln!("[{host}] mcp: HOME unset; cannot resolve the config file");
+        return Ok(false);
+    };
+    match host {
+        "opencode" => merge_json_mcp(
+            host,
+            &path,
+            "mcp",
+            json!({"type": "local", "command": ["w1mer", "mcp"], "enabled": true}),
+            dry_run,
+        ),
+        "claude-code" => merge_json_mcp(
+            host,
+            &path,
+            "mcpServers",
+            json!({"type": "stdio", "command": "w1mer", "args": ["mcp"]}),
+            dry_run,
+        ),
+        "codex" => merge_toml_mcp(host, &path, dry_run),
+        _ => Ok(false),
+    }
+}
+
+fn merge_json_mcp(
+    host: &str,
+    path: &Path,
+    section: &str,
+    entry: Value,
+    dry_run: bool,
+) -> Result<bool> {
+    let existing = std::fs::read_to_string(path);
+    let mut root: Value = match &existing {
+        Ok(text) => match serde_json::from_str::<Value>(text) {
+            Ok(v) if v.is_object() => v,
+            _ => {
+                eprintln!(
+                    "[{host}] mcp: {} is not parseable JSON; left untouched",
+                    path.display()
+                );
+                return Ok(false);
+            }
+        },
+        Err(_) => json!({}),
+    };
+    let mut section_value = root
+        .get(section)
+        .cloned()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    if section_value.get("w1mer") == Some(&entry) {
+        println!(
+            "[{host}] mcp: 'w1mer' already registered in {}",
+            path.display()
+        );
+        return Ok(false);
+    }
+    if dry_run {
+        println!("[{host}] would register mcp 'w1mer' -> {}", path.display());
+        return Ok(true);
+    }
+    section_value
+        .as_object_mut()
+        .expect("object")
+        .insert("w1mer".to_string(), entry);
+    root.as_object_mut()
+        .expect("object")
+        .insert(section.to_string(), section_value);
+    let text = serde_json::to_string_pretty(&root)? + "\n";
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
+    println!("[{host}] registered mcp 'w1mer' -> {}", path.display());
+    Ok(true)
+}
+
+/// Codex reads TOML, and the crate has no TOML dependency: the
+/// `[mcp_servers.w1mer]` section is edited as text (the section is replaced
+/// in place, every other line is preserved).
+fn merge_toml_mcp(host: &str, path: &Path, dry_run: bool) -> Result<bool> {
+    const HEADER: &str = "[mcp_servers.w1mer]";
+    const BODY: [&str; 2] = ["command = \"w1mer\"", "args = [\"mcp\"]"];
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().position(|l| l.trim() == HEADER);
+    // The section runs until the next table header or the end of the file.
+    let end = match start {
+        Some(i) => lines[i + 1..]
+            .iter()
+            .position(|l| l.trim_start().starts_with('['))
+            .map(|p| i + 1 + p)
+            .unwrap_or(lines.len()),
+        None => lines.len(),
+    };
+    let body_lines: Vec<String> = lines[start.unwrap_or(0)..end]
+        .iter()
+        .skip(usize::from(start.is_some()))
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    let wanted: Vec<String> = BODY.iter().map(|s| s.to_string()).collect();
+    if body_lines == wanted {
+        println!(
+            "[{host}] mcp: 'w1mer' already registered in {}",
+            path.display()
+        );
+        return Ok(false);
+    }
+    if dry_run {
+        println!("[{host}] would register mcp 'w1mer' -> {}", path.display());
+        return Ok(true);
+    }
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 4);
+    out.extend(
+        lines[..start.unwrap_or(lines.len())]
+            .iter()
+            .map(|l| l.to_string()),
+    );
+    out.push(HEADER.to_string());
+    out.extend(BODY.iter().map(|s| s.to_string()));
+    out.extend(lines[end..].iter().map(|l| l.to_string()));
+    let mut rendered = out.join("\n");
+    rendered.push('\n');
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, rendered).with_context(|| format!("cannot write {}", path.display()))?;
+    println!("[{host}] registered mcp 'w1mer' -> {}", path.display());
+    Ok(true)
 }
 
 fn install_self(bin_dir: &Path, link: bool) -> Result<()> {

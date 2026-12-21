@@ -1251,6 +1251,108 @@ fn install_supports_project_dir_and_dry_run() {
 }
 
 #[test]
+fn install_registers_mcp_and_preserves_existing_configs() {
+    let f = Fixture::new();
+    let home = tempfile::tempdir().unwrap();
+    // Pre-existing user configs: every key must survive the registration.
+    std::fs::create_dir_all(home.path().join(".config/opencode")).unwrap();
+    std::fs::write(
+        home.path().join(".config/opencode/opencode.json"),
+        r#"{"theme":"x","mcp":{"other":{"type":"local","command":["other"]}}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+    std::fs::write(
+        home.path().join(".codex/config.toml"),
+        "# keep me\n[model]\nfoo = 1\n",
+    )
+    .unwrap();
+    // claude-code reads the project-scoped .mcp.json in the cwd.
+    f.write(
+        ".mcp.json",
+        r#"{"mcpServers":{"existing":{"command":"x"}}}"#,
+    );
+
+    let install = |extra: &[&str]| {
+        let out = f
+            .cmd()
+            .env("HOME", home.path())
+            .args(["install", "--host", "all", "--no-cli"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+
+    // Dry run previews the registration without writing.
+    let dry = install(&["--dry-run"]);
+    assert!(dry.contains("would register mcp 'w1mer'"), "{dry}");
+    assert_eq!(
+        dry.matches("would register mcp 'w1mer'").count(),
+        3,
+        "{dry}"
+    );
+
+    let out = install(&[]);
+    assert_eq!(out.matches("registered mcp 'w1mer'").count(), 3, "{out}");
+
+    // opencode: the w1mer entry joins the existing mcp section; old keys stay.
+    let oc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(home.path().join(".config/opencode/opencode.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(oc["theme"], "x");
+    assert_eq!(oc["mcp"]["other"]["command"], serde_json::json!(["other"]));
+    assert_eq!(
+        oc["mcp"]["w1mer"]["command"],
+        serde_json::json!(["w1mer", "mcp"])
+    );
+    assert_eq!(oc["mcp"]["w1mer"]["type"], "local");
+
+    // claude-code: the project .mcp.json keeps its existing server.
+    let mc: serde_json::Value = serde_json::from_str(&f.read(".mcp.json")).unwrap();
+    assert_eq!(mc["mcpServers"]["existing"]["command"], "x");
+    assert_eq!(mc["mcpServers"]["w1mer"]["command"], "w1mer");
+    assert_eq!(
+        mc["mcpServers"]["w1mer"]["args"],
+        serde_json::json!(["mcp"])
+    );
+
+    // codex: the TOML section is added; the old lines survive.
+    let toml_text = std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap();
+    assert!(toml_text.contains("# keep me"), "{toml_text}");
+    assert!(toml_text.contains("[model]"), "{toml_text}");
+    assert!(
+        toml_text.contains("[mcp_servers.w1mer]\ncommand = \"w1mer\"\nargs = [\"mcp\"]"),
+        "{toml_text}"
+    );
+
+    // Idempotent: a second install changes nothing.
+    let before = (
+        std::fs::read_to_string(home.path().join(".config/opencode/opencode.json")).unwrap(),
+        std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap(),
+        f.read(".mcp.json"),
+    );
+    let again = install(&[]);
+    assert_eq!(again.matches("already registered").count(), 3, "{again}");
+    let after = (
+        std::fs::read_to_string(home.path().join(".config/opencode/opencode.json")).unwrap(),
+        std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap(),
+        f.read(".mcp.json"),
+    );
+    assert_eq!(before, after, "a repeated install rewrote the configs");
+
+    // --list shows the MCP targets too.
+    let list = install(&["--list"]);
+    assert!(list.contains("mcp server config"), "{list}");
+}
+
+#[test]
 fn doctor_flags_closed_parent_with_open_child() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "父"]);
