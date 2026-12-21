@@ -249,8 +249,10 @@ fn list_short_default_full_and_id_views() {
     f.ok(&["new", "task", "--section", "perf", "--title", &long_title]);
     f.ok(&["set", "task", "01", "--effect", "第一个。还有第二句"]);
     f.ok(&["defer", "01"]);
+    f.ok(&["new", "task", "--section", "perf", "--title", "未跳过任务"]);
 
-    // Default: id + state + 60-character title, nothing else.
+    // Default: id + state + 60-character title; the defer marker only for a
+    // non-zero counter.
     let list = f.ok(&["list"]);
     let cut = format!("{}…", "性".repeat(60));
     assert!(list.contains(&cut), "{list}");
@@ -258,10 +260,12 @@ fn list_short_default_full_and_id_views() {
         !list.contains(&long_title),
         "default must truncate the title"
     );
-    assert!(
-        !list.contains("defer="),
-        "short form drops the defer column"
-    );
+    assert!(list.contains("defer=1"), "a non-zero defer must show");
+    let zero_line = list
+        .lines()
+        .find(|l| l.contains("未跳过任务"))
+        .expect("the zero-defer row");
+    assert!(!zero_line.contains("defer"), "{zero_line}");
     assert!(
         !list.contains("还有第二句"),
         "list never prints effect bodies"

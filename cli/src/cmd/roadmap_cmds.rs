@@ -358,8 +358,9 @@ pub fn shown_states(
 /// Task rows in the human `list` view.
 ///
 /// The default line is the read-budget form: id, state, and the title cut
-/// to 60 characters. `full` restores the old view with the star marker,
-/// the defer column and untruncated titles.
+/// to 60 characters, plus the defer marker only when the counter is
+/// non-zero. `full` restores the old view with the star marker, the defer
+/// column on every row and untruncated titles.
 pub fn print_tasks(
     cwd: &Path,
     schema: &Schema,
@@ -389,31 +390,47 @@ pub fn print_tasks(
     let open_states = task_open_states(schema);
     let mut starred = false;
     for row in rows {
-        if !full {
-            println!(
-                "  {:<8} {:<10} {}",
-                row.id,
-                row.status(),
-                crate::util::truncate_chars(row.title(), 60)
-            );
-            continue;
-        }
-        let star = if !starred && row.is_open_in(open_states) {
+        let star = full && !starred && row.is_open_in(open_states);
+        if star {
             starred = true;
-            "*"
+        }
+        println!("{}", task_line(&row, full, star));
+    }
+    Ok(())
+}
+
+/// One `list` line for a task row.
+///
+/// Steps:
+///
+/// - default view: id, state and the title cut to 60 characters; the defer
+///   marker is appended only for a non-zero counter — a `defer=0` on every
+///   row is noise;
+/// - full view: star marker, id, state, the defer column on every row and
+///   the untruncated title.
+fn task_line(row: &crate::roadmap::TaskRow, full: bool, star: bool) -> String {
+    if !full {
+        let line = format!(
+            "  {:<8} {:<10} {}",
+            row.id,
+            row.status(),
+            crate::util::truncate_chars(row.title(), 60)
+        );
+        if row.defer() == 0 {
+            line
         } else {
-            ""
-        };
-        println!(
+            format!("{line}  defer={}", row.defer())
+        }
+    } else {
+        format!(
             "  {:<2} {:<8} {:<10} defer={:<2} {}",
-            star,
+            if star { "*" } else { "" },
             row.id,
             row.status(),
             row.defer(),
             row.title()
-        );
+        )
     }
-    Ok(())
 }
 
 /// Open task rows that are leaves (no open descendants).
@@ -496,6 +513,32 @@ mod tests {
             doc: None,
             auto_close: false,
         }
+    }
+
+    fn row_with_defer(id: &str, defer: &str) -> crate::roadmap::TaskRow {
+        crate::roadmap::TaskRow {
+            section: "perf".into(),
+            id: id.into(),
+            cells: vec![
+                "任务标题".into(),
+                "—".into(),
+                "todo".into(),
+                defer.into(),
+                String::new(),
+            ],
+            raw_len: 5,
+        }
+    }
+
+    #[test]
+    fn default_list_hides_zero_defer_and_shows_nonzero() {
+        let zero = task_line(&row_with_defer("01", "0"), false, false);
+        assert!(!zero.contains("defer"), "{zero}");
+        let one = task_line(&row_with_defer("02", "1"), false, false);
+        assert!(one.contains("defer=1"), "{one}");
+        // --full keeps the defer column on every row.
+        assert!(task_line(&row_with_defer("01", "0"), true, false).contains("defer=0"));
+        assert!(task_line(&row_with_defer("02", "1"), true, false).contains("defer=1"));
     }
 
     #[test]

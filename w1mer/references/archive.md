@@ -137,9 +137,10 @@ so a reviewer can append a follow-up sub-id in one call. Other types are
 per-entry files.
 
 `list` shows task rows in pick order (section order → defer desc → id). The
-default line is the budget form: id, state, and a 60-character title;
-`--full` adds the star marker (the next pick), the defer column and
-untruncated titles; `--id <id>` prints one full row (archived rows included).
+default line is the budget form: id, state, a 60-character title, and the
+defer marker only when the counter is non-zero; `--full` adds the star marker
+(the next pick), the defer column on every row and untruncated titles;
+`--id <id>` prints one full row (archived rows included).
 It filters task rows by state: default shows `todo` + `issue` (the active
 work); `--all` shows all four; `--todo/--done/--issue/--reviewed` show exactly
 the selected states (combinable). This keeps long ROADMAPs cheap to read.
