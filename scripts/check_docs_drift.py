@@ -37,6 +37,7 @@ README_ZH = ROOT / "docs" / "README-zh.md"
 CLI_README = ROOT / "cli" / "README.md"
 SCHEMA = ROOT / "w1mer" / "templates" / "schema.yaml"
 ARCHIVE_REF = ROOT / "w1mer" / "references" / "archive.md"
+INSTALL_SH = ROOT / "install.sh"
 
 SKILL_DOCS = [
     SKILL,
@@ -44,7 +45,7 @@ SKILL_DOCS = [
     *sorted((ROOT / "w1mer" / "roles").glob("*.md")),
 ]
 
-VERSION_DOCS = [SKILL, README, README_ZH, CLI_README, SCHEMA]
+VERSION_DOCS = [SKILL, README, README_ZH, CLI_README, SCHEMA, INSTALL_SH]
 
 RETIRED_PATH_DOCS = [
     SKILL,
