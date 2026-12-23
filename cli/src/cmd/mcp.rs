@@ -130,7 +130,7 @@ fn tools() -> Value {
                     "task": {"type": "string", "description": "Task id; required except for status."},
                     "type": {"type": "string", "enum": ["main", "sub"], "description": "start/ensure: batch type (default main)."},
                     "role": {"type": "string", "description": "role-join/role-done: reviewer|implementer|explorer|fixer|mapper."},
-                    "allow_dirty": {"type": "boolean", "description": "start: cross the boundary with a dirty tree."},
+                    "allow_dirty": {"type": "boolean", "description": "start/end: cross the boundary with a dirty tree."},
                     "skip_gates": {"type": "boolean", "description": "start/end/role-done: skip the project gates."},
                 },
                 "required": ["action"],
@@ -326,9 +326,9 @@ fn batch_tool(cwd: &Path, args: &Value) -> Result<String> {
                 a.push("--type".to_string());
                 a.push(t.to_string());
             }
-            // `batch end` has no dirty-tree guard flag: the boundary commit
-            // records HEAD as-is, so allow_dirty only travels with start.
-            if bool_arg(args, "allow_dirty") && args_action_is(args, "start") {
+            // Both boundaries take the dirty-tree guard flag: recovery from
+            // an interrupted batch crosses either side with a dirty tree.
+            if bool_arg(args, "allow_dirty") {
                 a.push("--allow-dirty".to_string());
             }
             if bool_arg(args, "skip_gates") {

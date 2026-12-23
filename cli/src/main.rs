@@ -378,6 +378,8 @@ enum BatchCmd {
         task: String,
         /// Close even with a dirty working tree (not recommended)
         #[arg(long)]
+        allow_dirty: bool,
+        #[arg(long)]
         skip_gates: bool,
     },
     /// Idempotently make this task current (sub-agent startup)
@@ -520,12 +522,16 @@ fn real_main() -> Result<i32> {
                     skip_gates: *skip_gates,
                 },
             )?,
-            BatchCmd::End { task, skip_gates } => cmd::batch_cmds::run_batch_end(
+            BatchCmd::End {
+                task,
+                allow_dirty,
+                skip_gates,
+            } => cmd::batch_cmds::run_batch_end(
                 &cwd,
                 &schema,
                 &EndArgs {
                     task,
-                    allow_dirty: false,
+                    allow_dirty: *allow_dirty,
                     skip_gates: *skip_gates,
                 },
             )?,

@@ -1,5 +1,5 @@
-//! Batch lifecycle: `batch-start`, `batch-end`, `ensure`, `role-join`,
-//! `role-done`, `status`, `show`, `commits`, and the `next` scheduling helper.
+//! Batch lifecycle: `batch start/end/ensure`, `role join/done`,
+//! `status`, `show`, `commits`, and the `next` scheduling helper.
 //!
 //! The ledger lives in `.w1mer/STATE.json` (CLI-maintained), never in the
 //! orchestrator's memory. That is what keeps the protocol intact when the
@@ -492,7 +492,7 @@ pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
         let _guard = state::lock(cwd)?;
         let st = state::load(cwd)?;
         let Some(entry) = st.tasks.get(task) else {
-            bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+            bail!("task {task} not in STATE.json (run 'batch start' or 'ensure' first)");
         };
         let expected = entry.kind.expected_roles();
         let recovery = entry.kind == BatchType::Main && role == "fixer";
@@ -526,7 +526,7 @@ pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
     let Some(entry) = st.tasks.get_mut(task) else {
-        bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+        bail!("task {task} not in STATE.json (run 'batch start' or 'ensure' first)");
     };
     if entry.end.is_some() {
         bail!("task {task} already closed (end set); late join is a protocol violation");
@@ -565,7 +565,7 @@ pub fn run_role_done(cwd: &Path, task: &str, role: &str, skip_gates: bool) -> Re
         let _guard = state::lock(cwd)?;
         let st = state::load(cwd)?;
         let Some(entry) = st.tasks.get(task) else {
-            bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+            bail!("task {task} not in STATE.json (run 'batch start' or 'ensure' first)");
         };
         if entry.end.is_some() {
             bail!("task {task} already closed (end set); late done is a protocol violation");
@@ -602,7 +602,7 @@ pub fn run_role_done(cwd: &Path, task: &str, role: &str, skip_gates: bool) -> Re
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
     let Some(entry) = st.tasks.get_mut(task) else {
-        bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+        bail!("task {task} not in STATE.json (run 'batch start' or 'ensure' first)");
     };
     if entry.end.is_some() {
         bail!("task {task} already closed (end set); late done is a protocol violation");
