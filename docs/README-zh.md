@@ -31,7 +31,7 @@ CLI 是单个 Rust 二进制，模板与各宿主 Agent 定义都编译在里面
 ```sh
 w1mer init                      # 初始化 .w1mer/
 w1mer next                      # 给出下一批的 reviewer / implementer / explorer
-w1mer batch-start 05            # 记录批次边界、校验角色完整性、拒绝脏工作树
+w1mer batch start 05            # 记录批次边界、校验角色完整性、拒绝脏工作树
 w1mer show 05 --files           # 已提交改动摘要（默认隐藏 lockfile 等噪音）
 w1mer roadmap export            # 从 .w1mer/tasks/ 任务树重新生成 ROADMAP.md
 w1mer lint                      # 按角色模板检查任务侧文档

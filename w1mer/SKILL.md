@@ -71,25 +71,39 @@ Explorer     investigates the next task               (read-only)
 the CLI, not by the orchestrator's memory (this is what keeps the protocol
 intact when the orchestrator is compacted):
 
-- The orchestrator runs `w1mer batch-start <task>` before launching the batch
-  and `w1mer batch-end <task>` after the batch's commits.
-- Every sub-agent runs `w1mer ensure <task>` + `w1mer role-join <task> <role>`
-  on startup (idempotent — does `batch-start` on the orchestrator's behalf if
-  it was compacted).
-- `batch-start` gates completeness: it refuses to leave a task whose expected
-  roles did not join — a dropped implementer is exposed at the next boundary.
-  A main batch may still be **finished by a fixer**; `role-join <task> fixer`
-  is accepted and `batch-end` records `delivered_by: fixer` (warning, not a
-  failure). If a main batch closes `delivered_by: incomplete` with no commits
-  (`base == end`) and its task is still open, `batch-start <task>` may retry
-  the same id with a fresh ledger entry (relaunching the implementer); an
-  incomplete batch with committed work still needs a fresh repair sub-id.
-- Batch boundaries are also **working-tree boundaries**: `batch-start` and
-  `batch-end` refuse a dirty tree unless `--allow-dirty`, so `end` never points
-  at a commit older than the work. `ensure` deliberately has no such check —
-  readers join while the implementer is still editing. If `schema.yaml`
-  declares `gates:`, the CLI runs them in order and refuses to close on
-  failure; `--skip-gates` is the emergency exit.
+- The orchestrator runs `w1mer batch start <task>` before launching the batch
+  and `w1mer batch end <task>` after the batch's commits.
+- Every sub-agent runs `w1mer batch ensure <task>` + `w1mer role join <task> <role>`
+  on startup (`ensure` is idempotent — does `batch start` on the orchestrator's
+  behalf if it was compacted; `role join` runs the `role_start` gate before
+  recording the join and the `role_start` hook after).
+- Every sub-agent's last step before returning is `w1mer role done <task> <role>`:
+  it runs the `role_done` exit checklist (every command runs, all failures are
+  reported together; any failure refuses the done), and only a passing
+  checklist marks the role done. Done is idempotent — a repeat is a no-op.
+- Roles are three-state: MISSING (never joined) / WORKING (joined, not done) /
+  DONE. `status` and `brief` show the three states; `doctor` warns about
+  zombie roles (joined, never done, in a closed batch).
+- `batch start` gates completeness: it refuses to move on while the previous
+  batch's expected roles are not all done (main: reviewer, implementer,
+  explorer; sub: fixer) — a dropped implementer is exposed at the next
+  boundary, the error separating `not joined` from `joined, not done`. A
+  repair sub-batch (`05.1`) is exempt. A main batch may still be **finished
+  by a fixer**; `role join <task> fixer` is accepted and `batch end` records
+  `delivered_by: fixer` (warning, not a failure). If a main batch closes
+  `delivered_by: incomplete` with no commits (`base == end`) and its task is
+  still open, `batch start <task>` may retry the same id with a fresh ledger
+  entry (relaunching the implementer); an incomplete batch with committed work
+  still needs a fresh repair sub-id.
+- Batch boundaries are also **working-tree boundaries**: `batch start` and
+  `batch end` refuse a dirty tree unless `--allow-dirty`, so `end` never points
+  at a commit older than the work. `batch ensure` deliberately has no such
+  check — readers join while the implementer is still editing. If `schema.yaml`
+  declares `gates:` / `hooks:` for the four phases (`batch_start` /
+  `batch_end` / `role_start` / `role_done`), gates verify (batch boundaries
+  fail fast; `role done` runs the whole checklist and aggregates failures)
+  and hooks are best-effort actions that never block; `--skip-gates` is the
+  emergency exit.
 - `w1mer show <task>` reads the committed diff / file content at an endpoint
   from git objects, so readers never see the implementer's in-flight edits.
   `--files` lists the changed paths with add/delete counts, `--lines A:B`
@@ -99,7 +113,7 @@ intact when the orchestrator is compacted):
   where judgment is needed (`set task <id> --section <s>`) → `w1mer next`
   (main: reviewer / implementer / explorer table; sub: repair `target`, fresh
   ledger `batch` id and `fixer`; `resume` if a batch is still open) →
-  `w1mer batch-start <implementer task>` (or `<batch> --type sub`). Skipped
+  `w1mer batch start <implementer task>` (or `<batch> --type sub`). Skipped
   open tasks are recorded with `w1mer defer <id>` — every skip is a promotion
   step, so nothing defers forever.
 
@@ -151,8 +165,11 @@ w1mer roadmap trim|export|migrate               # budgets, export view (--check 
 w1mer retitle [--check|--apply]                 # legacy frontmatter/filename migration
 w1mer relocate --plan|--apply                   # retire series dirs into the task tree
 w1mer lint [--json]                             # task-side doc templates
-w1mer batch-start <task> [--type main|sub]      # record boundary; gates completeness
-w1mer batch-end <task>                          # close the current task (end = HEAD)
+w1mer batch start <task> [--type main|sub] [--allow-dirty] [--skip-gates]
+w1mer batch end <task> [--allow-dirty] [--skip-gates]
+w1mer batch ensure <task> [--type main|sub]   # idempotent batch start (subagent startup)
+w1mer role join <task> <role>                 # record liveness; role_start gate runs first
+w1mer role done <task> <role> [--skip-gates]  # role_done exit checklist, then records done
 w1mer show <task> [--files] [--file <p> --at base|end] [--lines A:B] [--brief]
 w1mer commits <task>                            # every commit in base..end
 w1mer snapshot <task> [--prune]                 # reader worktree at the end commit
@@ -164,7 +181,7 @@ w1mer orphans [--series <type>] [--archive] [--json]
 w1mer staleness [--report|--touched|--touch <doc>] [--json]
 w1mer delta -m <module> "..."                   # append one architecture-impact delta
 w1mer sync [--apply]                            # compact deltas into module codebase docs
-w1mer doctor [--verbose] [--fix]; w1mer gate [--phase batch_start|batch_end]
+w1mer doctor [--verbose] [--fix]; w1mer gate [--phase batch_start|batch_end|role_start|role_done] [--role <r>]
                                                 # doctor: INFO facts don't count as warnings;
                                                 # leaf-only missing-card warnings
 w1mer archive [--keep-recent N] [--dry-run]     # move closed trees into tasks_archive/

@@ -41,7 +41,7 @@ Core commands:
 ```sh
 w1mer init                      # scaffold .w1mer/
 w1mer next                      # reviewer / implementer / explorer for the next batch
-w1mer batch-start 05            # record the boundary, gate completeness, refuse a dirty tree
+w1mer batch start 05            # record the boundary, gate completeness, refuse a dirty tree
 w1mer show 05 --files           # committed diff summary (lockfiles hidden)
 w1mer roadmap export            # regenerate ROADMAP.md from the .w1mer/tasks/ tree
 w1mer lint                      # check task-side docs against their role templates

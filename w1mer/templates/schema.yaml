@@ -73,25 +73,40 @@ types:
 # older than this. The skill and the binary are distributed separately.
 min_cli: "0.6.0"
 
-# Project boundary gates. When declared, `batch-start` / `batch-end` run them
-# in order and refuse to cross the boundary on failure. `w1mer gate` runs them
-# on demand. Uncomment and adapt:
+# Project boundary gates. When declared, the lifecycle runs them in order
+# and refuses to cross the boundary on failure: `batch start` / `batch end`
+# fail fast; `role join` runs the role_start gate before recording the join;
+# `role done` runs the whole role_done checklist and refuses the done when
+# any command fails (all failures are reported together). `w1mer gate
+# --phase <phase> [--role <r>]` runs them on demand. Each phase value is a
+# bare list (every role) or a role map whose `_` key applies to all roles
+# before the named ones. Scripts run in the project root with W1MER_PHASE /
+# W1MER_TASK / W1MER_ROLE (role phases) / W1MER_TASK_DIR / W1MER_BASE in
+# the environment. Idempotency contract: gates are assertions only —
+# anything with side effects belongs in `hooks:`. Uncomment and adapt:
 # gates:
 #   batch_start:
 #     - "bash scripts/check_docs.sh"
 #   batch_end:
 #     - "bash scripts/check_docs.sh"
 #     - "python3 .w1mer/scripts/check_roadmap.py --quiet"
+#   role_done:
+#     _: ["bash scripts/check_docs.sh"]            # shared by every role, runs first
+#     implementer: ["cargo nextest run -p mycrate"]
 
 # Project boundary hooks: best-effort actions, not verification gates.
 # `batch_start` runs after the dirty check and before the artifact copy
-# (clean up first, then copy); `batch_end` runs after the gates pass.
-# A failing hook warns with its command and exit code and never blocks the
-# batch. Uncomment and adapt:
+# (clean up first, then copy); `batch_end` runs after the gates pass; the
+# role_start hook runs after the join is recorded and the role_done hook
+# after the done is recorded. A failing hook warns with its command and
+# exit code and never blocks the batch. Same two shapes as `gates:` (bare
+# list or role map). Uncomment and adapt:
 # hooks:
 #   batch_start:
 #     - "bash .w1mer/scripts/prune_debug.sh"   # prune stale build products
 #   batch_end: []
+#   role_done:
+#     fixer: ["bash .w1mer/scripts/notify_fix.sh"]
 
 # Files hidden from `w1mer show` (lockfiles, generated blobs). `--all-files`
 # shows them anyway.

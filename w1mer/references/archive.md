@@ -27,7 +27,7 @@ by hand-editing task files, exports or generated artifacts.
 ```sh
 w1mer init                       # scaffold the planning directory from templates
 w1mer mcp                        # stdio MCP server (JSON-RPC 2.0): the archive as seven tools
-w1mer artifact-init              # scaffold .w1mer/artifact_registry.yaml (batch-start copy rules)
+w1mer artifact-init              # scaffold .w1mer/artifact_registry.yaml (batch start copy rules)
 w1mer install [--host opencode|claude-code|codex|all|auto] [--link] [--bin-dir DIR]
                                   [--dir DIR] [--dry-run] [--list]
                                  # copy embedded agents + put this binary on PATH
@@ -57,10 +57,11 @@ w1mer set <type> <id> --state <state> [--effect "..." (task rows; max 240 chars)
                                     --acceptance "<criterion>" (task: repeatable,
                                     each max 40 chars)]
                                    [--no-auto-parent (task)]
-w1mer batch-start <task> [--type main|sub] [--allow-dirty] [--skip-gates]
-w1mer batch-end <task> [--allow-dirty] [--skip-gates]
-w1mer ensure <task> [--type main|sub]        # idempotent batch-start (subagent startup)
-w1mer role-join <task> <role>                # record role liveness
+w1mer batch start <task> [--type main|sub] [--allow-dirty] [--skip-gates]
+w1mer batch end <task> [--allow-dirty] [--skip-gates]
+w1mer batch ensure <task> [--type main|sub]  # idempotent batch start (subagent startup)
+w1mer role join <task> <role>                # record role liveness; role_start gate runs first
+w1mer role done <task> <role> [--skip-gates] # role_done exit checklist, then records done
 w1mer show <task> [--stat] [--files] [--all-files] [--file <p> --at base|end]
                                                  [--lines A:B] [--json] [--brief]
                                    # falls back to STATE_ARCHIVE.json for old tasks
@@ -133,7 +134,8 @@ w1mer staleness [--report|--touched|--touch <doc>] [--json]
                                    # batch input; --touch stamps verified_at with the HEAD hash
 w1mer delta -m <module> "..."    # append one architecture-impact delta (dedupes)
 w1mer sync [--apply] [--json]   # compact deltas into per-module codebase docs
-w1mer gate [--phase batch_start|batch_end]   # run project gates on demand
+w1mer gate [--phase batch_start|batch_end|role_start|role_done] [--role <r>]
+                                   # run project gates on demand
 w1mer archive [--keep-recent N] [--dry-run]  # move closed task trees to tasks_archive/ and trim STATE.json
 w1mer require --min <version>                # fail on a stale binary
 ```
@@ -149,11 +151,17 @@ and the `lint` / write-path validation, and frontmatter plus `<!-- -->`
 comment lines never count against the budgets. `task.toml` carries two
 optional structured fields: `goal` (max 3 sentences) and `acceptance` (each
 item max 40 chars), written by `set task --goal` / `--acceptance`; `body`
-keeps the full text. `hooks:` declares the boundary's best-effort
+keeps the full text. `hooks:` declares the phase's best-effort
 actions (`batch_start` runs after the dirty check and before the artifact
-copy, `batch_end` after the gates pass); a failing hook warns with its
+copy, `batch_end` after the gates pass, the role phases after the join/done
+is recorded); a failing hook warns with its
 command and exit code and never blocks the batch, and `w1mer doctor` lists
-the configured hooks as an informational item.
+the configured hooks as an informational item. `gates:` and `hooks:` cover
+the four lifecycle phases (`batch_start` / `batch_end` / `role_start` /
+`role_done`); each phase value is a bare list (every role) or a role map
+whose `_` key applies to all roles before the named ones. Gates are
+assertions — idempotent, side-effect-free; anything with side effects
+belongs in `hooks:`.
 
 ## MCP server
 
@@ -166,7 +174,7 @@ commands above. `w1mer install` registers the server in each host's config
 |------|------------------|-------|
 | `brief` | — | `brief` (the <= 200-line card) |
 | `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
-| `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
+| `batch` | `start` / `end` / `ensure` / `role-join` / `role-done` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
 | `docs` | `new` / `adopt` / `retitle` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, `apply`, ...) | the typed series |
 | `graph` | `orphans` / `task` (+ `series`, `id`) | the orphan list and a task's connected docs |
 | `snapshot` | `task`, `prune` | `snapshot` |
@@ -257,9 +265,10 @@ the overflow moves into the task's `body`; the effect is cut to its first
 sentence within 240 characters. The write side enforces the same budgets: `new --title`
 rejects over 80 characters and `set task --effect` rejects over 240.
 
-Batch state (`batch-start` / `batch-end` / `ensure` / `role-join` / `show` /
-`status`) lives in `.w1mer/STATE.json` — a per-task ledger of base/end commits,
-role liveness, and timing. It is machine-maintained: agents only touch it
+Batch state (`batch start` / `batch end` / `batch ensure` / `role join` /
+`role done` / `show` / `status`) lives in `.w1mer/STATE.json` — a per-task
+ledger of base/end commits, role liveness (joined/done), and timing. It is
+machine-maintained: agents only touch it
 through the CLI. See `references/scheduling.md` (Batch lifecycle) for the
 protocol and the completeness gate.
 

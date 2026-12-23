@@ -28,7 +28,7 @@ broad rules come first and exceptions last).
   the implementer's shared `target/`; so do git writes (`commit`, `add`,
   `merge`, `rebase`, ...) and irreversible commands. Rebuilds go through
   `w1mer cargo`, which injects an isolated `CARGO_TARGET_DIR`; the test
-  binaries `batch-start` copied per the artifact registry run directly.
+  binaries `batch start` copied per the artifact registry run directly.
   Their `edit` rules allow only `.w1mer/**` (never `STATE.json` or `.git/`).
 - **Writers** get shell + compile + commit, but deny `git push`, history
   rewrites, `rm -rf`, `sudo`, `cargo publish/clean/install`, and direct edits
@@ -61,7 +61,7 @@ broad rules come first and exceptions last).
   files, lockfiles or benchmark blobs.
 
 
-## Startup ritual (all roles)
+## Startup and exit ritual (all roles)
 
 Every role, before anything else, works with the task id the orchestrator
 gives it through the w1mer MCP server (tools `brief`/`task`/`batch`/`docs`/
@@ -69,20 +69,26 @@ gives it through the w1mer MCP server (tools `brief`/`task`/`batch`/`docs`/
 only way to run `w1mer cargo`, `w1mer delta` and git):
 
 1. MCP tool `batch`, action `ensure` (plus `type=sub` for a repair round) —
-   make the task current (idempotent; does `batch-start` on the
+   make the task current (idempotent; does `batch start` on the
    orchestrator's behalf if it was compacted).
 2. MCP tool `batch`, action `role-join` — record liveness so the batch
-   completeness gate can verify the batch is whole.
+   completeness gate can verify the batch is whole (the CLI runs the
+   `role_start` gate before recording and the `role_start` hook after).
+3. On exit — the last step before returning: MCP tool `batch`, action
+   `role-done` (shell: `w1mer role done <task> <role>`) — runs the
+   `role_done` exit checklist; any failure refuses the done (fix and
+   re-run), only a passing checklist ends the role. Idempotent: a repeat
+   is a no-op.
 
-See `references/scheduling.md` (Batch lifecycle) for the orchestrator side and
-the completeness gate.
+See `references/scheduling.md` (Batch lifecycle) for the orchestrator side
+and the completeness gate.
 
 ## Reviewer
 
 - **Review basis is git-committed code, never working-tree half-done work.**
   If the work isn't committed, there is nothing to review yet.
 - Read-only against the working tree: writes the review doc only. Tests the
-  **committed** build: runs the test binaries `batch-start` copied per
+  **committed** build: runs the test binaries `batch start` copied per
   `.w1mer/artifact_registry.yaml`, reads source at the end commit via the
   MCP tool `snapshot`, and rebuilds with `w1mer cargo` (isolated
   `CARGO_TARGET_DIR`) when the artifacts alone are not enough.
@@ -135,7 +141,7 @@ the completeness gate.
   implementer for that round. Also the recovery role when a **main** batch's
   implementer drops out mid-way.
 - The `role-join` action with `role=fixer` is allowed on a main batch as the
-  recovery role; `batch-end` records `delivered_by: fixer` and warns, but
+  recovery role; `batch end` records `delivered_by: fixer` and warns, but
   does not fail.
 - Fixes **only** what the review doc lists — no new development.
 - After fixing, updates the review doc state and commits. The next main-batch

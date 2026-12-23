@@ -41,7 +41,7 @@ w1mer install --host claude-code --dir .claude/agents --no-cli  # project scope
 ```
 init | install | doctor | build | orphans | staleness | sync | delta | archive | artifact-init | mcp | lint
 new | adopt | set | list | defer | re-rank | retitle | relocate
-batch-start | batch-end | ensure | role-join | status | next | brief
+batch start | batch end | batch ensure | role join | role done | status | next | brief
 show | commits | snapshot | cargo | gate | require
 roadmap trim | export | migrate
 ```
@@ -57,11 +57,11 @@ Everything the Python CLI did, plus:
 | `relocate --apply [--series <s> \| --doc <path>...] [--no-verify]` | Moves the docs, rewrites the task `doc` fields and every doc-to-doc reference to the new paths, and removes the emptied series directories (the `CHANGES.md` delta log moves to `.w1mer/CHANGES.md`). Ambiguous docs (several candidate tasks) are skipped and listed unless `--no-verify`. Apply commits the paths it moved and rewrote to the nested repo but does not build the graph — the orchestrator runs `build` once all pieces are in. Re-running is safe: a doc whose source is gone is skipped. |
 | `brief` | Hard-budget (<= 200 lines) status card for sub-agent startup: current batch state, open-task counts per section, the 10 oldest open tasks, and the CI push counter when `.w1mer/ci_push_state.json` exists. Self-contained, so it replaces reading the task tree + HANDOFF + STATE together. |
 | `mcp` | Stdio MCP server (JSON-RPC 2.0) exposing the archive as seven tools (table below); every tool call runs the same CLI logic. `install` registers it in each host's config. |
-| `batch-start` / `batch-end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `ensure` stays clean-tree-free because readers join while the implementer is editing. |
-| `artifact-init` + batch-start copy | Scaffolds `.w1mer/artifact_registry.yaml`: copy rules (`src` glob, file filter, `dest`, `on_empty`) that `batch-start` evaluates synchronously to stage the committed build's artifacts (test binaries, ...) for the readers. One generation per destination; `ensure` re-entry never re-copies (the ledger records the base commit). `doctor` validates the parse; unknown keys warn, never block. |
+| `batch start` / `batch end` dirty guard | Refuses to cross a batch boundary with uncommitted source changes unless `--allow-dirty`. `batch ensure` stays clean-tree-free because readers join while the implementer is editing. |
+| `artifact-init` + batch start copy | Scaffolds `.w1mer/artifact_registry.yaml`: copy rules (`src` glob, file filter, `dest`, `on_empty`) that `batch start` evaluates synchronously to stage the committed build's artifacts (test binaries, ...) for the readers. One generation per destination; `batch ensure` re-entry never re-copies (the ledger records the base commit). `doctor` validates the parse; unknown keys warn, never block. |
 | `snapshot <task> [--prune]` | Checks the task's end commit out into `.w1mer/snapshots/<task>` (a git worktree) — the reader's stable source tree. Idempotent while the commit matches; `--prune` removes closed tasks' worktrees. |
 | `cargo <args>` | Runs cargo with an isolated `CARGO_TARGET_DIR` (`/tmp/w1mer-reader-target` unless the caller set one), so a reader's rebuild never interleaves with the implementer's shared `target/`. |
-| `gate` + `schema.gates` | `batch-start`/`batch-end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure. `--skip-gates` for emergencies. |
+| `gate` + `schema.gates` | `batch start`/`batch end` run project-declared gates (`check_docs.sh`, `check_roadmap.py`, ...) and refuse to close on failure; `role join`/`role done` run the role phases (`role done` runs the whole checklist and refuses the done on any failure). `--skip-gates` for emergencies. |
 | `show --files / --all-files / --lines / show_exclude` | Protects the reviewer's read budget: lists changed paths, hides lockfiles/generated blobs by default (`--all-files` to see them), and slices a file to `A:B`. |
 | `show --brief` | Three-line batch summary: task + title, state + the first Effect sentence (cut at 120 characters), and the `base..end` commit count. The skim form of `show` for reviewers going through many tasks. |
 | `commits` | Lists every commit in `base..end`, including hook-generated ones. |
@@ -91,7 +91,7 @@ tool (`next`, `doctor`, `re-rank`, `archive`, `delta`, `sync`, `cargo`).
 |------|------------------|-------|
 | `brief` | — | `brief` (the <= 200-line card) |
 | `task` | `list` / `show` / `new` / `set` / `defer` (+ `id`, `type`, `state`, `effect`, `section`, `parent`, `title`, `doc`, ...) | the task rows and `show` |
-| `batch` | `start` / `end` / `ensure` / `role-join` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
+| `batch` | `start` / `end` / `ensure` / `role-join` / `role-done` / `status` (+ `task`, `type`, `role`, `allow_dirty`, `skip_gates`) | the batch lifecycle |
 | `docs` | `new` / `adopt` / `retitle` (+ `type`, `path`, `title`, `parent`, `all`, `dry_run`, `apply`, ...) | the typed series |
 | `graph` | `orphans` / `task` (+ `series`, `id`) | the orphan list and a task's connected docs |
 | `snapshot` | `task`, `prune` | `snapshot` |
@@ -175,7 +175,7 @@ Intentional differences:
 
 - `sync --apply` actually clears the delta list (the Python regex missed the
   template's blockquote lines and re-merged deltas forever).
-- `batch-start`/`batch-end` refuse dirty trees (Python silently recorded a
+- `batch start`/`batch end` refuse dirty trees (Python silently recorded a
   stale `end` commit).
 - `doctor` reports more (readiness backlog, zombie ledger entries,
   `CHANGES.md` drift) and aggregates by default.

@@ -1,4 +1,4 @@
-# W1MER artifact registry — what `batch-start` copies for the readers.
+# W1MER artifact registry — what `batch start` copies for the readers.
 #
 # Data, not code: each rule copies the files matching `src` (glob, relative
 # to the project root) into `dest`. A destination holds exactly one
