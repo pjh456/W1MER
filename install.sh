@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/pjh456/W1MER/main/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --agents      # also install host agents
-#   W1MER_VERSION=v0.5.3 W1MER_BIN_DIR=/usr/local/bin sh install.sh
+#   W1MER_VERSION=v0.6.0 W1MER_BIN_DIR=/usr/local/bin sh install.sh
 #
 # Verifies the published SHA256 when the `.sha256` asset is available.
 

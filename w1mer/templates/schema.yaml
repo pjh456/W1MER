@@ -1,4 +1,4 @@
-# W1MER archive schema (0.5.3)
+# W1MER archive schema (0.6.0)
 # Lives in .w1mer/ (self-contained: schema + state + content).
 # The task fact source is the nested `.w1mer/tasks/` tree: one directory per
 # task id, every level holding `task.toml`. `ROADMAP.md` and
@@ -71,7 +71,7 @@ types:
 
 # Skill/binary drift guard: `w1mer doctor` errors when the running binary is
 # older than this. The skill and the binary are distributed separately.
-min_cli: "0.5.3"
+min_cli: "0.6.0"
 
 # Project boundary gates. When declared, `batch-start` / `batch-end` run them
 # in order and refuse to cross the boundary on failure. `w1mer gate` runs them
