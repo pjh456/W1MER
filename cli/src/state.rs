@@ -163,7 +163,7 @@ impl TaskEntry {
             return None;
         }
         let fixer = self.joined("fixer");
-        let missing = self.missing_roles();
+        let missing = self.not_done_roles();
         if fixer && !missing.is_empty() {
             self.delivered_by = Some("fixer".into());
             self.missing_roles = Some(missing.clone());
@@ -298,6 +298,34 @@ pub fn save_locked(cwd: &Path, state: &mut State) -> Result<()> {
     crate::util::write_atomic(&path, &text)
 }
 
+/// A gate message's role list: `-` when the category is empty.
+fn fmt_roles(roles: &[String]) -> String {
+    if roles.is_empty() {
+        "-".to_string()
+    } else {
+        roles.join(", ")
+    }
+}
+
+/// Test helper: mark a ledger role done in place (the `role done` command
+/// itself is a later batch). Tests use it to satisfy the completeness gate
+/// without the CLI ceremony.
+#[cfg(test)]
+pub fn mark_role_done(cwd: &Path, task: &str, role: &str) {
+    let _guard = lock(cwd).unwrap();
+    let mut st = load(cwd).unwrap();
+    let info = st
+        .tasks
+        .get_mut(task)
+        .unwrap_or_else(|| panic!("task {task} not in STATE.json"))
+        .roles
+        .get_mut(role)
+        .unwrap_or_else(|| panic!("role {role} not joined for {task}"));
+    info.done = true;
+    info.done_at = Some(now_iso());
+    save_locked(cwd, &mut st).unwrap();
+}
+
 /// Close the previous task and open `task`. Returns `Err` when the
 /// completeness gate blocks moving on to an unrelated task.
 pub fn start_task(
@@ -312,18 +340,26 @@ pub fn start_task(
             // Gate first, mutate second: a refused start must not close the
             // previous task, or the missing role could never join afterwards.
             if gate {
-                let missing = state
-                    .tasks
-                    .get(&prev)
-                    .map(|e| e.missing_roles())
-                    .unwrap_or_default();
-                let is_repair = task.starts_with(&format!("{prev}."));
-                if !missing.is_empty() && !is_repair {
-                    bail!(
-                        "previous task {prev} INCOMPLETE (missing roles: {}); \
-                         repair it via sub-batch {prev}.1 before starting {task}",
-                        missing.join(", ")
-                    );
+                if let Some(entry) = state.tasks.get(&prev) {
+                    // Done criterion: a role that joined but never finished
+                    // still blocks, reported in its own category.
+                    let not_joined = entry.missing_roles();
+                    let joined_not_done: Vec<String> = entry
+                        .kind
+                        .expected_roles()
+                        .iter()
+                        .filter(|r| entry.joined(r) && !entry.done(r))
+                        .map(|r| r.to_string())
+                        .collect();
+                    let is_repair = task.starts_with(&format!("{prev}."));
+                    if (!not_joined.is_empty() || !joined_not_done.is_empty()) && !is_repair {
+                        bail!(
+                            "previous task {prev} INCOMPLETE (not joined: {}; joined, not done: {}); \
+                             repair it via sub-batch {prev}.1 before starting {task}",
+                            fmt_roles(&not_joined),
+                            fmt_roles(&joined_not_done)
+                        );
+                    }
                 }
             }
             if let Some(entry) = state.tasks.get_mut(&prev) {
@@ -433,7 +469,8 @@ mod tests {
         let prev = &st.tasks["01"];
         assert!(prev.end.is_none(), "refused start closed the previous task");
         assert!(prev.delivered_by.is_none());
-        // The missing roles can still join and finish the batch.
+        // The other roles can still join; the batch only passes the gate
+        // once every expected role is done.
         for role in ["implementer", "explorer"] {
             st.tasks
                 .get_mut("01")
@@ -444,6 +481,48 @@ mod tests {
                 .joined = true;
         }
         assert!(st.tasks["01"].missing_roles().is_empty());
+        assert!(start_task(&mut st, "02", BatchType::Main, "bbbb", true).is_err());
+        for role in ["reviewer", "implementer", "explorer"] {
+            let info = st.tasks.get_mut("01").unwrap().roles.get_mut(role).unwrap();
+            info.done = true;
+        }
+        start_task(&mut st, "02", BatchType::Main, "cccc", true).unwrap();
+        assert_eq!(st.current.as_deref(), Some("02"));
+    }
+
+    #[test]
+    fn gate_distinguishes_not_joined_from_joined_not_done() {
+        let mut st = State::default();
+        start_task(&mut st, "01", BatchType::Main, "aaaa", true).unwrap();
+        st.tasks
+            .get_mut("01")
+            .unwrap()
+            .roles
+            .get_mut("reviewer")
+            .unwrap()
+            .joined = true;
+        let err = start_task(&mut st, "02", BatchType::Main, "bbbb", true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not joined: implementer, explorer"), "{err}");
+        assert!(err.contains("joined, not done: reviewer"), "{err}");
+        for role in ["reviewer", "implementer", "explorer"] {
+            let info = st.tasks.get_mut("01").unwrap().roles.get_mut(role).unwrap();
+            info.joined = true;
+            info.done = true;
+        }
+        start_task(&mut st, "02", BatchType::Main, "cccc", true).unwrap();
+    }
+
+    #[test]
+    fn repair_sub_batch_passes_the_done_gate() {
+        let mut st = State::default();
+        start_task(&mut st, "01", BatchType::Main, "aaaa", true).unwrap();
+        // Nothing is done: an unrelated task is blocked...
+        assert!(start_task(&mut st, "02", BatchType::Main, "bbbb", true).is_err());
+        // ...but the repair sub-batch of 01 is exempt.
+        start_task(&mut st, "01.1", BatchType::Sub, "bbbb", true).unwrap();
+        assert_eq!(st.current.as_deref(), Some("01.1"));
     }
 
     #[test]

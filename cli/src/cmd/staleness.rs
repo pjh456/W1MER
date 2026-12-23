@@ -492,7 +492,7 @@ fn touch(cwd: &Path, doc: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::cmd::batch_cmds::{run_batch_start, run_role_join, StartArgs};
-    use crate::state::BatchType;
+    use crate::state::{mark_role_done, BatchType};
 
     fn git(cwd: &Path, args: &[&str]) {
         let st = std::process::Command::new("git")
@@ -568,6 +568,9 @@ mod tests {
             .unwrap();
             for role in ["reviewer", "implementer", "explorer"] {
                 run_role_join(cwd, id, role).unwrap();
+                // The done-based gate needs the role finished before the
+                // next batch-start passes.
+                mark_role_done(cwd, id, role);
             }
         }
     }

@@ -151,6 +151,9 @@ fn full_batch(f: &Fixture, task: &str, kind: &str) {
     };
     for role in roles {
         f.ok(&["role-join", task, role]);
+        // The completeness gate reads `done`: a finished batch needs every
+        // expected role marked done, not just joined.
+        f.mark_done(task, role);
     }
 }
 
@@ -687,7 +690,6 @@ fn sub_batch_requires_a_fixer_only() {
     let err = f.fail(&["role-join", "01.1", "reviewer"]);
     assert!(err.contains("not expected"), "{err}");
     full_batch(&f, "01.1", "sub");
-    f.mark_done("01.1", "fixer");
     f.ok(&["batch-end", "01.1"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("COMPLETE"), "{status}");
