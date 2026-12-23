@@ -352,6 +352,9 @@ enum Cmd {
     Gate {
         #[arg(long, default_value = "batch_end")]
         phase: String,
+        /// Role for the role_start/role_done phases
+        #[arg(long)]
+        role: Option<String>,
     },
     /// Lint the task-side documents against their role templates
     /// (report-only: legacy docs are listed, never rejected)
@@ -768,7 +771,7 @@ fn real_main() -> Result<i32> {
         Cmd::Doctor { json, verbose, fix } => {
             return cmd::doctor::run(&cwd, &schema, *json, *verbose, *fix)
         }
-        Cmd::Gate { phase } => cmd::gate::run(&cwd, &schema, phase)?,
+        Cmd::Gate { phase, role } => cmd::gate::run(&cwd, &schema, phase, role.as_deref())?,
         Cmd::Lint { json } => cmd::lint::run(&cwd, &schema, *json)?,
         Cmd::Require { .. } => unreachable!(),
         Cmd::Archive {

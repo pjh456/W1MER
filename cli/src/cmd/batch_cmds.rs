@@ -5,12 +5,11 @@
 //! orchestrator's memory. That is what keeps the protocol intact when the
 //! orchestrator is compacted mid-run.
 
-use anyhow::{anyhow, bail, Result};
-use std::collections::BTreeMap;
+use anyhow::{bail, Result};
 use std::path::Path;
 
 use crate::git::Git;
-use crate::schema::{PhaseEntry, Schema};
+use crate::schema::Schema;
 use crate::state::{self, BatchType, RoleInfo, State, TaskEntry};
 use crate::util::now_iso;
 use crate::wstore;
@@ -42,23 +41,69 @@ fn report_dirty(files: &[String]) -> String {
     )
 }
 
-/// The resolved commands of one phase of a gates/hooks table: role maps
-/// contribute their `_` shared commands (no role is attached at batch
-/// boundaries), bare lists come whole.
-fn phase_commands(
-    table: &BTreeMap<String, PhaseEntry>,
-    phase: &str,
-    role: Option<&str>,
-) -> Vec<String> {
-    table
-        .get(phase)
-        .map(|e| e.resolve(role).into_iter().map(str::to_string).collect())
-        .unwrap_or_default()
+/// One lifecycle phase run: `Gate` commands verify the boundary (any
+/// failure stops it), `Hook` commands are best-effort follow-up actions
+/// (failures warn and the boundary continues).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseMode {
+    Gate,
+    Hook,
 }
 
-pub fn run_gates(cwd: &Path, commands: &[String]) -> Result<()> {
-    for cmd in commands {
-        println!("gate: {cmd}");
+impl PhaseMode {
+    /// The one-line-per-command stdout prefix of the mode.
+    fn label(&self) -> &'static str {
+        match self {
+            PhaseMode::Gate => "gate",
+            PhaseMode::Hook => "hook",
+        }
+    }
+}
+
+/// Run one phase of the project's gates (or hooks) from schema.yaml,
+/// resolved for `role`: the `_` shared commands first, then the role's.
+/// Every command runs in the project root with `W1MER_PHASE`, `W1MER_TASK`,
+/// `W1MER_ROLE` (role phases only), `W1MER_TASK_DIR` and `W1MER_BASE` in
+/// its environment. Command output is captured: one line per command is
+/// printed, and a failing command additionally prints its output tail.
+/// Gates bail on the first failure; hooks warn per failure, run everything
+/// and always succeed. An empty phase passes silently.
+pub fn run_phase(
+    cwd: &Path,
+    phase: &str,
+    role: Option<&str>,
+    mode: PhaseMode,
+    task: Option<&str>,
+    base: Option<&str>,
+) -> Result<()> {
+    let schema = match Schema::load(cwd) {
+        Ok(s) => s,
+        // Hooks never block a boundary, not even over a broken schema.
+        Err(e) if mode == PhaseMode::Hook => {
+            eprintln!("warning: {phase} hooks skipped: {e}");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let table = match mode {
+        PhaseMode::Gate => &schema.gates,
+        PhaseMode::Hook => &schema.hooks,
+    };
+    let commands: Vec<String> = table
+        .get(phase)
+        .map(|e| e.resolve(role).into_iter().map(str::to_string).collect())
+        .unwrap_or_default();
+    if commands.is_empty() {
+        return Ok(());
+    }
+    let task_dir = task
+        .map(|t| crate::tasks::tree_under(&crate::tasks::dir(cwd), t))
+        .filter(|p| p.is_dir())
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let base = base.unwrap_or("");
+    for cmd in &commands {
+        println!("{}: {cmd}", mode.label());
         let mut c = if cfg!(windows) {
             let mut c = std::process::Command::new("cmd");
             c.arg("/C").arg(cmd);
@@ -68,44 +113,59 @@ pub fn run_gates(cwd: &Path, commands: &[String]) -> Result<()> {
             c.arg("-c").arg(cmd);
             c
         };
-        let status = c
-            .current_dir(cwd)
-            .status()
-            .map_err(|e| anyhow!("cannot run gate '{cmd}': {e}"))?;
-        if !status.success() {
-            bail!("gate failed: {cmd}");
+        c.current_dir(cwd)
+            .env("W1MER_PHASE", phase)
+            .env("W1MER_TASK", task.unwrap_or(""))
+            .env("W1MER_TASK_DIR", &task_dir)
+            .env("W1MER_BASE", base);
+        if matches!(phase, "role_start" | "role_done") {
+            c.env("W1MER_ROLE", role.unwrap_or(""));
+        }
+        match c.output() {
+            Err(e) => match mode {
+                PhaseMode::Gate => bail!("cannot run gate '{cmd}': {e}"),
+                PhaseMode::Hook => eprintln!("warning: {phase} hook cannot run: {cmd}: {e}"),
+            },
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                let code = out.status.code().unwrap_or(-1);
+                let tail = output_tail(&out.stdout, &out.stderr);
+                match mode {
+                    PhaseMode::Gate => {
+                        eprintln!("gate failed: {cmd} (exit {code})");
+                        print_tail(&tail);
+                        bail!("gate failed: {cmd} (exit {code})");
+                    }
+                    PhaseMode::Hook => {
+                        eprintln!("warning: {phase} hook failed (exit {code}): {cmd}");
+                        print_tail(&tail);
+                    }
+                }
+            }
         }
     }
     Ok(())
 }
 
-/// Run the project's boundary hooks: best-effort actions, not verification
-/// gates. A failing hook warns with the command and the exit code and the
-/// batch continues — hooks clean up and prepare (pruning stale build
-/// products, ...), they never block a boundary.
-pub fn run_hooks(cwd: &Path, commands: &[String], phase: &str) {
-    for cmd in commands {
-        let status = if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .arg("/C")
-                .arg(cmd)
-                .current_dir(cwd)
-                .status()
-        } else {
-            std::process::Command::new("sh")
-                .arg("-c")
-                .arg(cmd)
-                .current_dir(cwd)
-                .status()
-        };
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => eprintln!(
-                "warning: {phase} hook failed (exit {}): {cmd}",
-                s.code().unwrap_or(-1)
-            ),
-            Err(e) => eprintln!("warning: {phase} hook cannot run: {cmd}: {e}"),
-        }
+/// The last 20 lines of a command's captured output for failure reports.
+fn output_tail(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
+    let mut lines: Vec<String> = String::from_utf8_lossy(stdout)
+        .lines()
+        .map(str::to_string)
+        .chain(String::from_utf8_lossy(stderr).lines().map(str::to_string))
+        .collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.len() > 20 {
+        lines.drain(..lines.len() - 20);
+    }
+    lines
+}
+
+fn print_tail(tail: &[String]) {
+    for line in tail {
+        eprintln!("  {line}");
     }
 }
 
@@ -134,8 +194,14 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
         }
     }
     if !args.skip_gates {
-        let commands = phase_commands(&schema.gates, "batch_start", None);
-        run_gates(cwd, &commands)?;
+        run_phase(
+            cwd,
+            "batch_start",
+            None,
+            PhaseMode::Gate,
+            Some(args.task),
+            Some(&head),
+        )?;
     }
 
     let _guard = state::lock(cwd)?;
@@ -195,8 +261,14 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
     // Hooks run after the dirty check and before the artifact copy: the
     // cleanup they do (pruning stale build products, ...) is what the copy
     // engine then sees. A failing hook warns and never blocks the batch.
-    let hook_commands = phase_commands(&schema.hooks, "batch_start", None);
-    run_hooks(cwd, &hook_commands, "batch_start");
+    run_phase(
+        cwd,
+        "batch_start",
+        None,
+        PhaseMode::Hook,
+        Some(args.task),
+        Some(&head),
+    )?;
     // The copy must finish before batch-start returns: the new implementer's
     // first build must not interleave with it.
     stage_artifacts(cwd, &mut st, args.task, &head)?;
@@ -233,15 +305,32 @@ pub struct EndArgs<'a> {
 }
 
 pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<()> {
+    // Best-effort ledger read for the phase env: a missing/corrupt ledger
+    // just means an empty base.
+    let base = state::load(cwd)
+        .ok()
+        .and_then(|st| st.tasks.get(args.task).and_then(|e| e.base.clone()));
     if !args.skip_gates {
-        let commands = phase_commands(&schema.gates, "batch_end", None);
-        run_gates(cwd, &commands)?;
+        run_phase(
+            cwd,
+            "batch_end",
+            None,
+            PhaseMode::Gate,
+            Some(args.task),
+            base.as_deref(),
+        )?;
     }
     // Hooks run after the gates pass: the verification said the boundary is
     // safe to cross, the hooks do the follow-up actions. A failing hook
     // warns and never blocks the batch.
-    let hook_commands = phase_commands(&schema.hooks, "batch_end", None);
-    run_hooks(cwd, &hook_commands, "batch_end");
+    run_phase(
+        cwd,
+        "batch_end",
+        None,
+        PhaseMode::Hook,
+        Some(args.task),
+        base.as_deref(),
+    )?;
     let git = Git::new(cwd);
     if !args.allow_dirty {
         if let Some(files) = dirty_blocker(&git)? {
@@ -480,4 +569,87 @@ fn status_json(st: &State) -> serde_json::Value {
         "roles": entry.map(|e| e.roles.clone()).unwrap_or_default(),
         "in_progress": entry.map(|e| e.end.is_none()).unwrap_or(false),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCHEMA: &str = r#"types:
+  task:
+    dir: tasks
+    id: "{seq:02}"
+gates:
+  batch_start:
+    - "echo started > gate_marker.txt"
+    - "sh -c 'exit 3'"
+  role_done:
+    _: ["echo shared"]
+    implementer: ["echo $W1MER_ROLE:$W1MER_PHASE:$W1MER_BASE:$W1MER_TASK_DIR > env_marker.txt"]
+hooks:
+  batch_end:
+    - "sh -c 'exit 1'"
+"#;
+
+    /// A minimal project: the schema above plus one task tree so that
+    /// `W1MER_TASK_DIR` resolves.
+    fn project() -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().to_path_buf();
+        std::fs::create_dir_all(cwd.join(".w1mer/tasks/01")).unwrap();
+        std::fs::write(cwd.join(".w1mer/schema.yaml"), SCHEMA).unwrap();
+        (tmp, cwd)
+    }
+
+    #[test]
+    fn gate_mode_runs_earlier_commands_then_bails_on_failure() {
+        let (_tmp, cwd) = project();
+        let err = run_phase(&cwd, "batch_start", None, PhaseMode::Gate, None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("gate failed"), "{err}");
+        assert!(err.contains("exit 3"), "{err}");
+        assert!(
+            cwd.join("gate_marker.txt").is_file(),
+            "the command before the failure did not run"
+        );
+    }
+
+    #[test]
+    fn hook_mode_runs_everything_and_never_blocks() {
+        let (_tmp, cwd) = project();
+        // The only batch_end hook fails; the phase still succeeds.
+        run_phase(&cwd, "batch_end", None, PhaseMode::Hook, None, None).unwrap();
+    }
+
+    #[test]
+    fn an_empty_phase_passes_silently() {
+        let (_tmp, cwd) = project();
+        // Neither table declares `role_start` (gates) or `batch_start`
+        // (hooks); both phases pass without running anything.
+        run_phase(&cwd, "role_start", None, PhaseMode::Gate, None, None).unwrap();
+        run_phase(&cwd, "batch_start", None, PhaseMode::Hook, None, None).unwrap();
+    }
+
+    #[test]
+    fn role_phases_resolve_shared_and_named_commands_and_inject_env() {
+        let (_tmp, cwd) = project();
+        run_phase(
+            &cwd,
+            "role_done",
+            Some("implementer"),
+            PhaseMode::Gate,
+            Some("01"),
+            Some("abc123"),
+        )
+        .unwrap();
+        // `_` runs before the named role; the env marker is written by the
+        // role command and carries the injected values.
+        let task_dir = crate::tasks::dir(&cwd).join("01");
+        let env = std::fs::read_to_string(cwd.join("env_marker.txt")).unwrap();
+        assert_eq!(
+            env.trim(),
+            format!("implementer:role_done:abc123:{}", task_dir.display())
+        );
+    }
 }
