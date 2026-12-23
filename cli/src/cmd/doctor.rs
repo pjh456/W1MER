@@ -127,7 +127,7 @@ pub fn run(cwd: &Path, schema: &Schema, json: bool, verbose: bool, fix: bool) ->
         if fixed > 0 && !json {
             println!("doctor --fix: repaired {fixed} parent/child contradiction(s)");
         }
-        // Zombie ledger entries: `batch-end` only closes the current task and
+        // Zombie ledger entries: `batch end` only closes the current task and
         // agents may not hand-edit STATE.json, so without this there is no CLI
         // path back to a consistent ledger.
         let sp = state_path(cwd);
@@ -742,16 +742,16 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
 
     // 8. Artifact registry: parse validation. The registry is auxiliary, so
     // nothing here blocks: broken YAML and unknown keys are warnings, and
-    // `batch-start` skips the copy instead of failing.
+    // `batch start` skips the copy instead of failing.
     let reg = root.join(crate::cmd::artifact::REGISTRY_NAME);
     if reg.is_file() {
         match std::fs::read_to_string(&reg) {
             Err(e) => report.warn(format!(
-                "artifact_registry.yaml unreadable: {e}; batch-start will skip the copy"
+                "artifact_registry.yaml unreadable: {e}; batch start will skip the copy"
             )),
             Ok(text) => match crate::cmd::artifact::parse_registry(&text) {
                 Err(e) => report.warn(format!(
-                    "artifact_registry.yaml: {e}; batch-start will skip the copy"
+                    "artifact_registry.yaml: {e}; batch start will skip the copy"
                 )),
                 Ok(parsed) => {
                     for w in &parsed.warnings {

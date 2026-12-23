@@ -2,7 +2,7 @@
 //!
 //! Gates are optional. A project that declares none keeps the generic CLI
 //! behaviour; a project that declares them gets them enforced by
-//! `batch-start` / `batch-end` without the orchestrator having to remember.
+//! `batch start` / `batch end` without the orchestrator having to remember.
 
 use anyhow::{bail, Result};
 use std::path::Path;

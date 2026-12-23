@@ -143,14 +143,14 @@ impl Fixture {
 }
 
 fn full_batch(f: &Fixture, task: &str, kind: &str) {
-    f.ok(&["batch-start", task, "--type", kind]);
+    f.ok(&["batch", "start", task, "--type", kind]);
     let roles: &[&str] = if kind == "sub" {
         &["fixer"]
     } else {
         &["reviewer", "implementer", "explorer"]
     };
     for role in roles {
-        f.ok(&["role-join", task, role]);
+        f.ok(&["role", "join", task, role]);
         // The completeness gate reads `done`: a finished batch needs every
         // expected role marked done, not just joined.
         f.mark_done(task, role);
@@ -212,7 +212,7 @@ fn w1mer_is_a_nested_repo_that_commits_every_mutation() {
         f.w1mer_log()
     );
     f.ok(&["new", "task", "--section", "perf", "--title", "批次"]);
-    f.ok(&["batch-start", "02"]);
+    f.ok(&["batch", "start", "02"]);
     assert!(
         f.w1mer_log().contains("batch-start: 02 base="),
         "{}",
@@ -221,7 +221,7 @@ fn w1mer_is_a_nested_repo_that_commits_every_mutation() {
 
     // Re-entrant ensure only refreshes the timestamp: no commit churn.
     let before = f.w1mer_commit_count();
-    f.ok(&["ensure", "02"]);
+    f.ok(&["batch", "ensure", "02"]);
     assert_eq!(f.w1mer_commit_count(), before, "ensure churned a commit");
 
     // archive moves the closed task tree and commits the move.
@@ -347,8 +347,8 @@ fn brief_is_a_self_contained_status_card() {
             &format!("任务{i}"),
         ]);
     }
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "reviewer"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "reviewer"]);
 
     let out = f.ok(&["brief"]);
     assert!(out.contains("current: 01"), "{out}");
@@ -383,19 +383,19 @@ fn brief_includes_the_ci_push_counter_when_present() {
 fn show_brief_is_three_lines() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "修字符串"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
 
     // An in-progress batch still summarizes (no end yet).
     let mid = f.ok(&["show", "01", "--brief"]);
     assert!(mid.contains("(in progress)"), "{mid}");
 
-    f.ok(&["role-join", "01", "reviewer"]);
-    f.ok(&["role-join", "01", "implementer"]);
-    f.ok(&["role-join", "01", "explorer"]);
+    f.ok(&["role", "join", "01", "reviewer"]);
+    f.ok(&["role", "join", "01", "implementer"]);
+    f.ok(&["role", "join", "01", "explorer"]);
     f.write("a.txt", "one\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "fix: 修字符串"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
     f.ok(&[
         "set",
         "task",
@@ -509,15 +509,15 @@ fn commands_find_the_project_root_from_a_nested_subdirectory() {
 fn batch_lifecycle_and_gate() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "reviewer"]);
-    f.ok(&["role-join", "01", "explorer"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "reviewer"]);
+    f.ok(&["role", "join", "01", "explorer"]);
     // Missing implementer: the next unrelated batch is blocked.
     f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
-    let err = f.fail(&["batch-start", "02"]);
+    let err = f.fail(&["batch", "start", "02"]);
     assert!(err.contains("INCOMPLETE"), "{err}");
     // A repair sub-batch is the escape hatch.
-    f.ok(&["batch-start", "01.1", "--type", "sub"]);
+    f.ok(&["batch", "start", "01.1", "--type", "sub"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("current: 01.1"));
 }
@@ -526,17 +526,17 @@ fn batch_lifecycle_and_gate() {
 fn batch_start_rejects_type_mismatch_and_closed_reuse() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    let err = f.fail(&["batch-start", "01", "--type", "sub", "--allow-dirty"]);
+    f.ok(&["batch", "start", "01"]);
+    let err = f.fail(&["batch", "start", "01", "--type", "sub", "--allow-dirty"]);
     assert!(err.contains("already recorded as a main batch"), "{err}");
 
     full_batch(&f, "01", "main");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
-    let err = f.fail(&["batch-start", "01", "--allow-dirty"]);
+    f.ok(&["batch", "end", "01"]);
+    let err = f.fail(&["batch", "start", "01", "--allow-dirty"]);
     assert!(err.contains("already closed"), "{err}");
-    let err = f.fail(&["ensure", "01"]);
+    let err = f.fail(&["batch", "ensure", "01"]);
     assert!(err.contains("already closed"), "{err}");
 }
 
@@ -544,12 +544,12 @@ fn batch_start_rejects_type_mismatch_and_closed_reuse() {
 fn empty_incomplete_main_batch_can_restart() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "implementer"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "implementer"]);
     let started: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
     let base = started["tasks"]["01"]["base"].as_str().unwrap().to_string();
 
-    let out = f.run(&["batch-end", "01"]);
+    let out = f.run(&["batch", "end", "01"]);
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("INCOMPLETE"), "{stderr}");
@@ -561,7 +561,7 @@ fn empty_incomplete_main_batch_can_restart() {
     );
 
     // The empty incomplete main batch can be retried under the same id.
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("current: 01"), "{status}");
     assert!(status.contains("IN PROGRESS"), "{status}");
@@ -585,13 +585,13 @@ fn empty_incomplete_main_batch_can_restart() {
 
     // A normal retry gathers all roles and closes complete.
     for role in ["reviewer", "implementer", "explorer"] {
-        f.ok(&["role-join", "01", role]);
+        f.ok(&["role", "join", "01", role]);
         f.mark_done("01", role);
     }
     f.write("work.txt", "done\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: work"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("COMPLETE"), "{status}");
     assert!(status.contains("DONE"), "{status}");
@@ -602,13 +602,13 @@ fn empty_incomplete_main_batch_can_restart() {
 fn incomplete_main_batch_with_commits_still_requires_sub_batch() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "implementer"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "implementer"]);
     f.write("work.txt", "half done\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "wip: work"]);
 
-    let out = f.run(&["batch-end", "01"]);
+    let out = f.run(&["batch", "end", "01"]);
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("INCOMPLETE"), "{stderr}");
@@ -620,10 +620,10 @@ fn incomplete_main_batch_with_commits_still_requires_sub_batch() {
     );
 
     // Committed work cannot be discarded by restarting the same id.
-    let err = f.fail(&["batch-start", "01"]);
+    let err = f.fail(&["batch", "start", "01"]);
     assert!(err.contains("already closed"), "{err}");
     // The supported repair path is still a fresh sub-batch.
-    f.ok(&["batch-start", "01.1", "--type", "sub"]);
+    f.ok(&["batch", "start", "01.1", "--type", "sub"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("current: 01.1"), "{status}");
 }
@@ -636,21 +636,21 @@ fn completed_or_closed_batch_still_refuses_reopen() {
     f.write("work.txt", "done\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
-    let err = f.fail(&["batch-start", "01"]);
+    f.ok(&["batch", "end", "01"]);
+    let err = f.fail(&["batch", "start", "01"]);
     assert!(err.contains("already closed"), "{err}");
 
     // An empty incomplete record on a task that is already closed also stays
     // closed: only an open task may be retried.
     f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
-    f.ok(&["batch-start", "02"]);
-    f.ok(&["role-join", "02", "implementer"]);
-    let out = f.run(&["batch-end", "02"]);
+    f.ok(&["batch", "start", "02"]);
+    f.ok(&["role", "join", "02", "implementer"]);
+    let out = f.run(&["batch", "end", "02"]);
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("INCOMPLETE"), "{stderr}");
     f.ok(&["set", "task", "02", "--state", "done"]);
-    let err = f.fail(&["batch-start", "02"]);
+    let err = f.fail(&["batch", "start", "02"]);
     assert!(err.contains("already closed"), "{err}");
 }
 
@@ -658,8 +658,8 @@ fn completed_or_closed_batch_still_refuses_reopen() {
 fn ensure_warns_when_the_recorded_type_wins() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    let out = f.run(&["ensure", "01", "--type", "sub"]);
+    f.ok(&["batch", "start", "01"]);
+    let out = f.run(&["batch", "ensure", "01", "--type", "sub"]);
     assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("keeping the recorded type"), "{err}");
@@ -671,11 +671,11 @@ fn ensure_warns_when_the_recorded_type_wins() {
 fn fixer_can_deliver_a_main_batch() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "reviewer"]);
-    f.ok(&["role-join", "01", "explorer"]);
-    f.ok(&["role-join", "01", "fixer"]);
-    let out = f.run(&["batch-end", "01"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "reviewer"]);
+    f.ok(&["role", "join", "01", "explorer"]);
+    f.ok(&["role", "join", "01", "fixer"]);
+    let out = f.run(&["batch", "end", "01"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("delivered by fixer"));
     let status = f.ok(&["status"]);
     assert!(status.contains("delivered_by: fixer"));
@@ -685,12 +685,12 @@ fn fixer_can_deliver_a_main_batch() {
 fn sub_batch_requires_a_fixer_only() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01.1", "--type", "sub"]);
+    f.ok(&["batch", "start", "01.1", "--type", "sub"]);
     // The reviewer of the parent main batch is not a member of the repair round.
-    let err = f.fail(&["role-join", "01.1", "reviewer"]);
+    let err = f.fail(&["role", "join", "01.1", "reviewer"]);
     assert!(err.contains("not expected"), "{err}");
     full_batch(&f, "01.1", "sub");
-    f.ok(&["batch-end", "01.1"]);
+    f.ok(&["batch", "end", "01.1"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("COMPLETE"), "{status}");
 }
@@ -699,14 +699,14 @@ fn sub_batch_requires_a_fixer_only() {
 fn batch_end_rebuilds_stale_doc_graph() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     f.ok(&["new", "detail", "--parent", "01", "--title", "方案"]);
     assert!(
         !f.read(".w1mer/doc_graph.json").contains("detail/01.md"),
         "fixture graph should still be stale before batch-end"
     );
 
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
     assert!(
         f.read(".w1mer/doc_graph.json").contains("detail/01.md"),
         "batch-end did not rebuild doc_graph.json"
@@ -723,22 +723,22 @@ fn dirty_tree_blocks_boundaries_but_not_ensure() {
 
     // batch-start refuses a dirty tree...
     f.write("tracked.txt", "two\n");
-    let err = f.fail(&["batch-start", "01"]);
+    let err = f.fail(&["batch", "start", "01"]);
     assert!(err.contains("not clean"), "{err}");
     // ...but a sub-agent must still be able to join (implementer is editing).
-    f.ok(&["ensure", "01"]);
+    f.ok(&["batch", "ensure", "01"]);
     // Explicit recovery is allowed.
-    f.ok(&["batch-start", "01", "--allow-dirty"]);
+    f.ok(&["batch", "start", "01", "--allow-dirty"]);
 
-    f.ok(&["role-join", "01", "reviewer"]);
-    f.ok(&["role-join", "01", "implementer"]);
-    f.ok(&["role-join", "01", "explorer"]);
+    f.ok(&["role", "join", "01", "reviewer"]);
+    f.ok(&["role", "join", "01", "implementer"]);
+    f.ok(&["role", "join", "01", "explorer"]);
     // batch-end refuses while the task's work is uncommitted.
-    let err = f.fail(&["batch-end", "01"]);
+    let err = f.fail(&["batch", "end", "01"]);
     assert!(err.contains("dirty tree"), "{err}");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: work"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 }
 
 #[test]
@@ -753,10 +753,10 @@ fn project_gates_are_enforced() {
 
     // The gate runs before the dirty check: a missing marker fails the close.
     std::fs::remove_file(f.path().join("GATE_OK")).unwrap();
-    let err = f.fail(&["batch-end", "01"]);
+    let err = f.fail(&["batch", "end", "01"]);
     assert!(err.contains("gate failed"), "{err}");
     f.git(&["checkout", "--", "GATE_OK"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
     // On-demand gate run works too.
     f.ok(&["gate", "--phase", "batch_end"]);
 }
@@ -777,7 +777,7 @@ fn batch_hooks_run_best_effort_and_never_block() {
 
     // A failing batch_end hook warns with the command and the exit code,
     // and the boundary closes anyway.
-    let out = f.run(&["batch-end", "01"]);
+    let out = f.run(&["batch", "end", "01"]);
     assert!(
         out.status.success(),
         "batch-end must survive a failing hook"
@@ -831,7 +831,7 @@ fn next_computes_the_three_role_table() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
     assert_eq!(json["mode"], "main");
@@ -856,7 +856,7 @@ fn next_json_sub_fixer_targets_the_reviewed_task() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     // The review found issues, and an unrelated task outranks the issue row.
     f.ok(&["set", "task", "01", "--state", "issue"]);
@@ -874,8 +874,8 @@ fn next_json_sub_fixer_targets_the_reviewed_task() {
     assert_eq!(json["fixer"]["review_doc"], "review/R_01.md");
 
     // The emitted batch id is actually usable for a repair round.
-    f.ok(&["batch-start", "01.1", "--type", "sub", "--allow-dirty"]);
-    f.ok(&["role-join", "01.1", "fixer"]);
+    f.ok(&["batch", "start", "01.1", "--type", "sub", "--allow-dirty"]);
+    f.ok(&["role", "join", "01.1", "fixer"]);
 }
 
 #[test]
@@ -887,13 +887,13 @@ fn sub_mode_repairs_an_older_issue_task() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     full_batch(&f, "02", "main");
     f.ok(&["set", "task", "02", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: two"]);
-    f.ok(&["batch-end", "02"]);
+    f.ok(&["batch", "end", "02"]);
 
     // The reviewer of batch 02 flags task 01; `prev` is still the clean task 02.
     f.ok(&["set", "task", "01", "--state", "issue"]);
@@ -913,7 +913,7 @@ fn sub_batch_fix_is_scheduled_for_re_review_in_next_main_batch() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     // The reviewer flags task 01: `next` recommends a fresh repair ledger id.
     f.ok(&["set", "task", "01", "--state", "issue"]);
@@ -932,7 +932,7 @@ fn sub_batch_fix_is_scheduled_for_re_review_in_next_main_batch() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "chore: mark 01 done"]);
-    f.ok(&["batch-end", "01.1"]);
+    f.ok(&["batch", "end", "01.1"]);
 
     // `01.1` has no ROADMAP row; the reviewer must still target task 01.
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
@@ -956,7 +956,7 @@ fn next_and_doctor_honor_a_custom_review_type() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: one"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
     assert_eq!(json["reviewer"]["task"], "01", "{json}");
@@ -1000,7 +1000,7 @@ fn child_task_inherits_parent_section() {
 fn open_batch_is_resumed_not_rescheduled() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     let json: serde_json::Value = serde_json::from_str(&f.ok(&["next", "--json"])).unwrap();
     assert_eq!(json["mode"], "resume");
     assert_eq!(json["current"], "01");
@@ -1082,15 +1082,15 @@ fn show_files_hides_lockfiles_and_lines_slices_a_file() {
     let f = Fixture::new();
     f.schema_append("show_exclude: [\"Cargo.lock\"]\n");
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "reviewer"]);
-    f.ok(&["role-join", "01", "implementer"]);
-    f.ok(&["role-join", "01", "explorer"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "reviewer"]);
+    f.ok(&["role", "join", "01", "implementer"]);
+    f.ok(&["role", "join", "01", "explorer"]);
     f.write("src/a.rs", "line1\nline2\nline3\n");
     f.write("Cargo.lock", "noise\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: add"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     let files = f.ok(&["show", "01", "--files"]);
     assert!(files.contains("src/a.rs"));
@@ -1122,12 +1122,12 @@ fn show_and_commits_fall_back_to_the_archived_ledger() {
     f.ok(&["set", "task", "01", "--state", "done"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: archived work"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "chore: close 01"]);
     // `archive` keeps the current entry; move the pointer to a new task first.
     f.ok(&["new", "task", "--section", "perf", "--title", "下一个"]);
-    f.ok(&["batch-start", "02"]);
+    f.ok(&["batch", "start", "02"]);
     f.ok(&["archive", "--keep-recent", "0"]);
 
     let state = f.read(".w1mer/STATE.json");
@@ -1148,7 +1148,7 @@ fn show_exclude_matches_paths_with_spaces() {
     f.write("my data.lock", "noise\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: add"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     let files = f.ok(&["show", "01", "--files"]);
     assert!(files.contains("src/ok.rs"));
@@ -1703,7 +1703,7 @@ fn doctor_fix_repairs_parent_contradictions_and_rebuilds_the_graph() {
 fn doctor_fix_closes_zombie_state_entries() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
 
     // Manufacture a zombie: a non-current task with no end. `batch-end`
     // refuses it and agents may not hand-edit STATE.json, so only doctor --fix
@@ -1942,7 +1942,7 @@ fn batch_start_copies_artifacts_and_replaces_previous_generation() {
     std::fs::remove_file(f.path().join("target/debug/deps").join(exe)).unwrap();
     f.write(&format!("target/debug/deps/{exe2}"), "binary");
     set_exec(&f.path().join("target/debug/deps").join(exe2));
-    f.ok(&["batch-start", "02"]);
+    f.ok(&["batch", "start", "02"]);
     assert!(
         !dest.join("target/debug/deps").join(exe).exists(),
         "the previous generation survived"
@@ -1967,7 +1967,7 @@ fn on_empty_keep_previous_and_wipe() {
     std::fs::create_dir_all(Path::new(&dest2)).unwrap();
     std::fs::write(Path::new(&dest2).join("stale"), "gone").unwrap();
 
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     assert!(
         Path::new(&dest1).join("sentinel").exists(),
         "keep-previous must keep the previous generation"
@@ -2001,13 +2001,13 @@ fn artifact_copy_is_idempotent_per_batch() {
     // `ensure` on a task that never had a batch-start copies once.
     f.write("target/debug/deps/gen1", "binary");
     set_exec(&f.path().join("target/debug/deps/gen1"));
-    f.ok(&["ensure", "01"]);
+    f.ok(&["batch", "ensure", "01"]);
     assert!(dest.join("target/debug/deps/gen1").exists());
 
     // Re-entering the same batch must not copy again.
     f.write("target/debug/deps/gen2", "binary");
     set_exec(&f.path().join("target/debug/deps/gen2"));
-    f.ok(&["ensure", "01"]);
+    f.ok(&["batch", "ensure", "01"]);
     assert!(
         !dest.join("target/debug/deps/gen2").exists(),
         "ensure re-copied the artifacts"
@@ -2016,7 +2016,7 @@ fn artifact_copy_is_idempotent_per_batch() {
     // A fresh batch stages the new generation.
     full_batch(&f, "01", "main");
     std::fs::remove_file(f.path().join("target/debug/deps/gen1")).unwrap();
-    f.ok(&["batch-start", "02"]);
+    f.ok(&["batch", "start", "02"]);
     assert!(dest.join("target/debug/deps/gen2").exists());
     assert!(!dest.join("target/debug/deps/gen1").exists());
 }
@@ -2050,7 +2050,7 @@ fn snapshot_checks_out_end_commit_and_prunes_closed_tasks() {
     f.write("src.txt", "v2");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: v2"]);
-    f.ok(&["batch-end", "01"]);
+    f.ok(&["batch", "end", "01"]);
 
     let out = f.ok(&["snapshot", "01"]);
     let path = out.trim().to_string();
@@ -2083,7 +2083,7 @@ fn snapshot_checks_out_end_commit_and_prunes_closed_tasks() {
     assert_eq!(f.read(".w1mer/snapshots/01/src.txt"), "v2");
 
     // An in-progress task has no end commit to snapshot.
-    f.ok(&["batch-start", "02"]);
+    f.ok(&["batch", "start", "02"]);
     let err = f.fail(&["snapshot", "02"]);
     assert!(err.contains("in progress"), "{err}");
 
@@ -2524,10 +2524,10 @@ fn _assert_path_exists(p: PathBuf) {
 fn role_done_registers_completion_with_implicit_join() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     // No role-join first: forgetting the startup report must not block the
     // exit report; the join is recorded implicitly.
-    let out = f.ok(&["role-done", "01", "implementer"]);
+    let out = f.ok(&["role", "done", "01", "implementer"]);
     assert!(out.contains("role implementer done for 01"), "{out}");
     let state: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
     let role = &state["tasks"]["01"]["roles"]["implementer"];
@@ -2549,7 +2549,7 @@ fn role_done_registers_completion_with_implicit_join() {
 fn role_done_checklist_failure_blocks_done_and_reports_every_failure() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     f.schema_append(
         r#"gates:
   role_done:
@@ -2560,7 +2560,7 @@ fn role_done_checklist_failure_blocks_done_and_reports_every_failure() {
       - "exit 7"
 "#,
     );
-    let err = f.fail(&["role-done", "01", "implementer"]);
+    let err = f.fail(&["role", "done", "01", "implementer"]);
     // Both failures are reported at once...
     assert!(err.contains("exit 3"), "{err}");
     assert!(err.contains("exit 7"), "{err}");
@@ -2580,13 +2580,13 @@ fn role_done_checklist_failure_blocks_done_and_reports_every_failure() {
 fn late_role_done_is_a_protocol_violation() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
-    f.ok(&["role-join", "01", "implementer"]);
+    f.ok(&["batch", "start", "01"]);
+    f.ok(&["role", "join", "01", "implementer"]);
     f.write("work.txt", "done\n");
     f.git(&["add", "-A"]);
     f.git(&["commit", "-qm", "feat: work"]);
-    f.ok(&["batch-end", "01"]);
-    let err = f.fail(&["role-done", "01", "implementer"]);
+    f.ok(&["batch", "end", "01"]);
+    let err = f.fail(&["role", "done", "01", "implementer"]);
     assert!(err.contains("late done is a protocol violation"), "{err}");
 }
 
@@ -2594,14 +2594,14 @@ fn late_role_done_is_a_protocol_violation() {
 fn role_start_gate_failure_blocks_the_join() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     f.schema_append(
         r#"gates:
   role_start:
     implementer: ["exit 1"]
 "#,
     );
-    let err = f.fail(&["role-join", "01", "implementer"]);
+    let err = f.fail(&["role", "join", "01", "implementer"]);
     assert!(err.contains("gate failed"), "{err}");
     let state: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
     assert_eq!(
@@ -2614,16 +2614,16 @@ fn role_start_gate_failure_blocks_the_join() {
 fn role_done_noop_short_circuits_before_the_checklist() {
     let f = Fixture::new();
     f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
-    f.ok(&["batch-start", "01"]);
+    f.ok(&["batch", "start", "01"]);
     f.schema_append(
         r#"gates:
   role_done:
     implementer: ["echo run >> checklist_runs.txt"]
 "#,
     );
-    f.ok(&["role-done", "01", "implementer"]);
+    f.ok(&["role", "done", "01", "implementer"]);
     assert_eq!(f.read("checklist_runs.txt").trim(), "run");
-    let out = f.ok(&["role-done", "01", "implementer"]);
+    let out = f.ok(&["role", "done", "01", "implementer"]);
     assert!(out.contains("already done for 01 (no-op)"), "{out}");
     // The second call short-circuited before the gate: it did not re-run.
     assert_eq!(f.read("checklist_runs.txt").trim(), "run");

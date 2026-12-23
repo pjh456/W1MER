@@ -40,7 +40,7 @@ fn resolve_review_target(cwd: &Path, batch_id: &str, kind: state::BatchType) -> 
 }
 
 /// A repair batch gets its own ledger id (`01.1`, `01.2`, ...); reusing the
-/// closed main-batch id would make `role-join` reject the fixer as a late join.
+/// closed main-batch id would make `role join` reject the fixer as a late join.
 fn next_sub_batch_id(cwd: &Path, target: &str) -> Result<String> {
     let ids = crate::tasks::known_ids(cwd);
     for n in 1..=10_000u32 {
@@ -134,7 +134,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
     };
     if let Some(batch) = &sub_batch {
         notes.push(format!(
-            "start the repair with `w1mer batch-start {batch} --type sub`"
+            "start the repair with `w1mer batch start {batch} --type sub`"
         ));
     }
 
@@ -142,7 +142,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
     // the wrong base commit.
     match dirty_blocker(&Git::new(cwd)) {
         Ok(Some(files)) => notes.push(format!(
-            "working tree has {} uncommitted path(s); batch-start will refuse without --allow-dirty",
+            "working tree has {} uncommitted path(s); batch start will refuse without --allow-dirty",
             files.len()
         )),
         Ok(None) => {}
@@ -268,7 +268,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
                 row.id, row.section
             );
             if let Some(batch) = &sub_batch {
-                println!("batch:       {batch}  (pass to batch-start --type sub)");
+                println!("batch:       {batch}  (pass to batch start --type sub)");
             }
             println!("fixer:       {}  review_doc={doc}", row.id);
         } else {

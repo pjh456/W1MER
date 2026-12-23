@@ -118,18 +118,20 @@ fn tools() -> Value {
             "name": "batch",
             "description": "Batch lifecycle. Actions: start/end (boundaries: \
                             dirty-tree guards + project gates), ensure \
-                            (idempotent join; does batch-start on the \
+                            (idempotent join; does batch start on the \
                             orchestrator's behalf if compacted), role-join \
-                            (record role liveness), status (JSON ledger view).",
+                            (record role liveness), role-done (record role \
+                            exit and run its checklist), status (JSON ledger \
+                            view).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["start", "end", "ensure", "role-join", "status"]},
+                    "action": {"type": "string", "enum": ["start", "end", "ensure", "role-join", "role-done", "status"]},
                     "task": {"type": "string", "description": "Task id; required except for status."},
                     "type": {"type": "string", "enum": ["main", "sub"], "description": "start/ensure: batch type (default main)."},
-                    "role": {"type": "string", "description": "role-join: reviewer|implementer|explorer|fixer|mapper."},
-                    "allow_dirty": {"type": "boolean", "description": "start/end: cross the boundary with a dirty tree."},
-                    "skip_gates": {"type": "boolean", "description": "start/end: skip the project gates."},
+                    "role": {"type": "string", "description": "role-join/role-done: reviewer|implementer|explorer|fixer|mapper."},
+                    "allow_dirty": {"type": "boolean", "description": "start: cross the boundary with a dirty tree."},
+                    "skip_gates": {"type": "boolean", "description": "start/end/role-done: skip the project gates."},
                 },
                 "required": ["action"],
             },
@@ -315,16 +317,18 @@ fn batch_tool(cwd: &Path, args: &Value) -> Result<String> {
         "start" | "end" => {
             let task = req(args, "task")?;
             let verb = if args_action_is(args, "start") {
-                "batch-start"
+                "start"
             } else {
-                "batch-end"
+                "end"
             };
-            let mut a = vec![verb.to_string(), task.to_string()];
+            let mut a = vec!["batch".to_string(), verb.to_string(), task.to_string()];
             if let Some(t) = str_arg(args, "type") {
                 a.push("--type".to_string());
                 a.push(t.to_string());
             }
-            if bool_arg(args, "allow_dirty") {
+            // `batch end` has no dirty-tree guard flag: the boundary commit
+            // records HEAD as-is, so allow_dirty only travels with start.
+            if bool_arg(args, "allow_dirty") && args_action_is(args, "start") {
                 a.push("--allow-dirty".to_string());
             }
             if bool_arg(args, "skip_gates") {
@@ -334,7 +338,7 @@ fn batch_tool(cwd: &Path, args: &Value) -> Result<String> {
         }
         "ensure" => {
             let task = req(args, "task")?;
-            let mut a = vec!["ensure".to_string(), task.to_string()];
+            let mut a = vec!["batch".to_string(), "ensure".to_string(), task.to_string()];
             if let Some(t) = str_arg(args, "type") {
                 a.push("--type".to_string());
                 a.push(t.to_string());
@@ -344,10 +348,26 @@ fn batch_tool(cwd: &Path, args: &Value) -> Result<String> {
         "role-join" => {
             let task = req(args, "task")?;
             let role = req(args, "role")?;
-            cli(cwd, &["role-join", task, role])
+            cli(cwd, &["role", "join", task, role])
+        }
+        "role-done" => {
+            let task = req(args, "task")?;
+            let role = req(args, "role")?;
+            let mut a = vec![
+                "role".to_string(),
+                "done".to_string(),
+                task.to_string(),
+                role.to_string(),
+            ];
+            if bool_arg(args, "skip_gates") {
+                a.push("--skip-gates".to_string());
+            }
+            cli_owned(cwd, &a)
         }
         "status" => cli(cwd, &["status", "--json"]),
-        other => bail!("unknown batch action: {other} (start/end/ensure/role-join/status)"),
+        other => {
+            bail!("unknown batch action: {other} (start/end/ensure/role-join/role-done/status)")
+        }
     }
 }
 

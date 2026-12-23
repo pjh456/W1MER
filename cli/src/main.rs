@@ -38,7 +38,7 @@ enum Cmd {
     Init,
     /// Run the stdio MCP server (JSON-RPC 2.0) exposing the archive as tools
     Mcp,
-    /// Scaffold .w1mer/artifact_registry.yaml (the batch-start copy rules)
+    /// Scaffold .w1mer/artifact_registry.yaml (the batch start copy rules)
     #[command(name = "artifact-init")]
     ArtifactInit,
     /// Install host agent definitions and this CLI
@@ -60,27 +60,10 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Record the batch boundary commit (gates completeness)
-    #[command(name = "batch-start")]
-    BatchStart {
-        task: String,
-        #[arg(long = "type", default_value = "main")]
-        kind: String,
-        /// Proceed even with a dirty working tree (interrupted-batch recovery)
-        #[arg(long)]
-        allow_dirty: bool,
-        #[arg(long)]
-        skip_gates: bool,
-    },
-    /// Close the current task (end = HEAD)
-    #[command(name = "batch-end")]
-    BatchEnd {
-        task: String,
-        /// Close even with a dirty working tree (not recommended)
-        #[arg(long)]
-        allow_dirty: bool,
-        #[arg(long)]
-        skip_gates: bool,
+    /// Batch lifecycle: boundaries and idempotent joins
+    Batch {
+        #[command(subcommand)]
+        cmd: BatchCmd,
     },
     /// Check a task's end commit out into .w1mer/snapshots/<task> (reader source tree)
     Snapshot {
@@ -95,22 +78,10 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Idempotently make this task current (sub-agent startup)
-    Ensure {
-        task: String,
-        #[arg(long = "type", default_value = "main")]
-        kind: String,
-    },
-    /// Record a role as launched (sub-agent startup)
-    #[command(name = "role-join")]
-    RoleJoin { task: String, role: String },
-    /// Record a role as done (sub-agent exit) and run its exit checklist
-    #[command(name = "role-done")]
-    RoleDone {
-        task: String,
-        role: String,
-        #[arg(long)]
-        skip_gates: bool,
+    /// Role liveness for the current batch
+    Role {
+        #[command(subcommand)]
+        cmd: RoleCmd,
     },
     /// Show the current batch state and completeness
     Status {
@@ -390,6 +361,47 @@ fn kind_of(raw: &str) -> Result<BatchType> {
 }
 
 #[derive(Subcommand)]
+enum BatchCmd {
+    /// Record the batch boundary commit (gates completeness)
+    Start {
+        task: String,
+        #[arg(long = "type", default_value = "main")]
+        kind: String,
+        /// Proceed even with a dirty working tree (interrupted-batch recovery)
+        #[arg(long)]
+        allow_dirty: bool,
+        #[arg(long)]
+        skip_gates: bool,
+    },
+    /// Close the current task (end = HEAD)
+    End {
+        task: String,
+        /// Close even with a dirty working tree (not recommended)
+        #[arg(long)]
+        skip_gates: bool,
+    },
+    /// Idempotently make this task current (sub-agent startup)
+    Ensure {
+        task: String,
+        #[arg(long = "type", default_value = "main")]
+        kind: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum RoleCmd {
+    /// Record a role as launched (sub-agent startup)
+    Join { task: String, role: String },
+    /// Record a role as done (sub-agent exit) and run its exit checklist
+    Done {
+        task: String,
+        role: String,
+        #[arg(long)]
+        skip_gates: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum RoadmapCmd {
     /// Shrink oversized title/effect fields; the title overflow moves into
     /// the task's body (`--check` reports, `--apply` migrates)
@@ -492,51 +504,51 @@ fn real_main() -> Result<i32> {
         Cmd::Init | Cmd::Install { .. } => unreachable!(),
         Cmd::Mcp => unreachable!(),
         Cmd::ArtifactInit => cmd::artifact::run_init(&cwd)?,
-        Cmd::BatchStart {
-            task,
-            kind,
-            allow_dirty,
-            skip_gates,
-        } => cmd::batch_cmds::run_batch_start(
-            &cwd,
-            &schema,
-            &StartArgs {
+        Cmd::Batch { cmd } => match cmd {
+            BatchCmd::Start {
                 task,
-                kind: kind_of(kind)?,
-                allow_dirty: *allow_dirty,
-                skip_gates: *skip_gates,
-            },
-        )?,
-        Cmd::BatchEnd {
-            task,
-            allow_dirty,
-            skip_gates,
-        } => cmd::batch_cmds::run_batch_end(
-            &cwd,
-            &schema,
-            &EndArgs {
-                task,
-                allow_dirty: *allow_dirty,
-                skip_gates: *skip_gates,
-            },
-        )?,
+                kind,
+                allow_dirty,
+                skip_gates,
+            } => cmd::batch_cmds::run_batch_start(
+                &cwd,
+                &schema,
+                &StartArgs {
+                    task,
+                    kind: kind_of(kind)?,
+                    allow_dirty: *allow_dirty,
+                    skip_gates: *skip_gates,
+                },
+            )?,
+            BatchCmd::End { task, skip_gates } => cmd::batch_cmds::run_batch_end(
+                &cwd,
+                &schema,
+                &EndArgs {
+                    task,
+                    allow_dirty: false,
+                    skip_gates: *skip_gates,
+                },
+            )?,
+            BatchCmd::Ensure { task, kind } => cmd::batch_cmds::run_ensure(
+                &cwd,
+                &StartArgs {
+                    task,
+                    kind: kind_of(kind)?,
+                    allow_dirty: true,
+                    skip_gates: true,
+                },
+            )?,
+        },
         Cmd::Snapshot { task, prune } => cmd::snapshot::run_snapshot(&cwd, task, *prune)?,
         Cmd::Cargo { args } => return cmd::cargo::run_cargo(args),
-        Cmd::Ensure { task, kind } => cmd::batch_cmds::run_ensure(
-            &cwd,
-            &StartArgs {
+        Cmd::Role { cmd } => match cmd {
+            RoleCmd::Join { task, role } => cmd::batch_cmds::run_role_join(&cwd, task, role)?,
+            RoleCmd::Done {
                 task,
-                kind: kind_of(kind)?,
-                allow_dirty: true,
-                skip_gates: true,
-            },
-        )?,
-        Cmd::RoleJoin { task, role } => cmd::batch_cmds::run_role_join(&cwd, task, role)?,
-        Cmd::RoleDone {
-            task,
-            role,
-            skip_gates,
-        } => cmd::batch_cmds::run_role_done(&cwd, task, role, *skip_gates)?,
+                role,
+                skip_gates,
+            } => cmd::batch_cmds::run_role_done(&cwd, task, role, *skip_gates)?,
+        },
         Cmd::Status { json } => cmd::batch_cmds::run_status(&cwd, *json)?,
         Cmd::Next { json } => cmd::scheduler::run_next(&cwd, &schema, *json)?,
         Cmd::Brief => cmd::brief::run_brief(&cwd, &schema)?,

@@ -29,7 +29,7 @@ pub fn run_show(cwd: &Path, schema: &Schema, args: &ShowArgs<'_>) -> Result<()> 
         .ok_or_else(|| anyhow!("task {} not in STATE.json or STATE_ARCHIVE.json", args.task))?;
     let base = entry.base.clone().ok_or_else(|| {
         anyhow!(
-            "task {} has no base (run batch-start/ensure first)",
+            "task {} has no base (run batch start/ensure first)",
             args.task
         )
     })?;

@@ -1,7 +1,8 @@
-//! `w1mer artifact-init` and the batch-start copy engine.
+//! `w1mer artifact-init` and the batch start copy engine.
 //!
 //! The registry (`.w1mer/artifact_registry.yaml`) is data: a list of copy
-//! rules. `batch-start` — and `ensure` for a task that never had a copy —
+//! rules. `batch start` — and `batch ensure` for a task that never had a
+//! copy —
 //! evaluates them synchronously and copies the matches into the rule's
 //! destination, replacing the previous generation. Readers then test the
 //! committed build directly instead of building into the implementer's
@@ -171,7 +172,7 @@ pub fn run_init(cwd: &Path) -> Result<()> {
     write_atomic(&path, text)?;
     println!(
         "wrote {PLANNING_DIR}/{REGISTRY_NAME} — fill the rules in, \
-         then batch-start copies them"
+         then batch start copies them"
     );
     wstore::commit_paths(cwd, "artifact-init: scaffold registry", &[path]);
     Ok(())
@@ -335,7 +336,7 @@ pub fn copy_for_batch(cwd: &Path, already: bool) -> Result<()> {
         .with_context(|| format!("cannot read {}", path.display()))?;
     let reg = parse_registry(&text).with_context(|| {
         format!(
-            "{} is unreadable; batch-start skips the copy",
+            "{} is unreadable; batch start skips the copy",
             path.display()
         )
     })?;
