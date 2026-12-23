@@ -6,10 +6,11 @@
 //! orchestrator is compacted mid-run.
 
 use anyhow::{anyhow, bail, Result};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::git::Git;
-use crate::schema::Schema;
+use crate::schema::{PhaseEntry, Schema};
 use crate::state::{self, BatchType, RoleInfo, State, TaskEntry};
 use crate::util::now_iso;
 use crate::wstore;
@@ -39,6 +40,20 @@ fn report_dirty(files: &[String]) -> String {
         shown.join("\n  "),
         more
     )
+}
+
+/// The resolved commands of one phase of a gates/hooks table: role maps
+/// contribute their `_` shared commands (no role is attached at batch
+/// boundaries), bare lists come whole.
+fn phase_commands(
+    table: &BTreeMap<String, PhaseEntry>,
+    phase: &str,
+    role: Option<&str>,
+) -> Vec<String> {
+    table
+        .get(phase)
+        .map(|e| e.resolve(role).into_iter().map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 pub fn run_gates(cwd: &Path, commands: &[String]) -> Result<()> {
@@ -119,7 +134,8 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
         }
     }
     if !args.skip_gates {
-        run_gates(cwd, &schema.gates.batch_start)?;
+        let commands = phase_commands(&schema.gates, "batch_start", None);
+        run_gates(cwd, &commands)?;
     }
 
     let _guard = state::lock(cwd)?;
@@ -179,7 +195,8 @@ pub fn run_batch_start(cwd: &Path, schema: &Schema, args: &StartArgs<'_>) -> Res
     // Hooks run after the dirty check and before the artifact copy: the
     // cleanup they do (pruning stale build products, ...) is what the copy
     // engine then sees. A failing hook warns and never blocks the batch.
-    run_hooks(cwd, &schema.hooks.batch_start, "batch_start");
+    let hook_commands = phase_commands(&schema.hooks, "batch_start", None);
+    run_hooks(cwd, &hook_commands, "batch_start");
     // The copy must finish before batch-start returns: the new implementer's
     // first build must not interleave with it.
     stage_artifacts(cwd, &mut st, args.task, &head)?;
@@ -217,12 +234,14 @@ pub struct EndArgs<'a> {
 
 pub fn run_batch_end(cwd: &Path, schema: &Schema, args: &EndArgs<'_>) -> Result<()> {
     if !args.skip_gates {
-        run_gates(cwd, &schema.gates.batch_end)?;
+        let commands = phase_commands(&schema.gates, "batch_end", None);
+        run_gates(cwd, &commands)?;
     }
     // Hooks run after the gates pass: the verification said the boundary is
     // safe to cross, the hooks do the follow-up actions. A failing hook
     // warns and never blocks the batch.
-    run_hooks(cwd, &schema.hooks.batch_end, "batch_end");
+    let hook_commands = phase_commands(&schema.hooks, "batch_end", None);
+    run_hooks(cwd, &hook_commands, "batch_end");
     let git = Git::new(cwd);
     if !args.allow_dirty {
         if let Some(files) = dirty_blocker(&git)? {

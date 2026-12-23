@@ -20,14 +20,16 @@ pub struct Schema {
     pub order: Vec<String>,
     #[serde(default)]
     pub defaults: BTreeMap<String, BTreeMap<String, serde_yaml_ng::Value>>,
+    /// Verification gates keyed by phase (see [`PHASES`]); any failure
+    /// stops the phase.
     #[serde(default)]
-    pub gates: Gates,
+    pub gates: BTreeMap<String, PhaseEntry>,
     /// Project-defined boundary actions (best effort): `hooks.batch_start`
     /// runs after the dirty check and before the artifact copy;
     /// `hooks.batch_end` runs after the gates pass. A failing hook warns
     /// with its command and exit code and never blocks the batch.
     #[serde(default)]
-    pub hooks: Gates,
+    pub hooks: BTreeMap<String, PhaseEntry>,
     /// File patterns hidden from `w1mer show` (lockfiles, generated blobs, ...).
     #[serde(default)]
     pub show_exclude: Vec<String>,
@@ -114,12 +116,39 @@ pub enum SeriesDisposition {
     Residual,
 }
 
-#[derive(Debug, Deserialize, Default)]
-pub struct Gates {
-    #[serde(default)]
-    pub batch_start: Vec<String>,
-    #[serde(default)]
-    pub batch_end: Vec<String>,
+/// The lifecycle phases a `gates:`/`hooks:` table may key on.
+pub const PHASES: [&str; 4] = ["batch_start", "batch_end", "role_start", "role_done"];
+
+/// One phase's command table, in either of the two accepted shapes: a bare
+/// list for every caller, or a role map whose `_` key applies to all roles.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum PhaseEntry {
+    /// `batch_start: ["cmd1", "cmd2"]`
+    List(Vec<String>),
+    /// `role_done: { _: ["shared"], implementer: ["cargo test"] }`
+    ByRole(BTreeMap<String, Vec<String>>),
+}
+
+impl PhaseEntry {
+    /// The commands of one invocation: the `_` shared commands first, then
+    /// the named role's. A [`PhaseEntry::List`] applies to every role and
+    /// always comes whole.
+    pub fn resolve(&self, role: Option<&str>) -> Vec<&str> {
+        match self {
+            PhaseEntry::List(cmds) => cmds.iter().map(String::as_str).collect(),
+            PhaseEntry::ByRole(map) => {
+                let mut out: Vec<&str> = Vec::new();
+                if let Some(shared) = map.get("_") {
+                    out.extend(shared.iter().map(String::as_str));
+                }
+                if let Some(cmds) = role.and_then(|r| map.get(r)) {
+                    out.extend(cmds.iter().map(String::as_str));
+                }
+                out
+            }
+        }
+    }
 }
 
 /// `staleness:` block of schema.yaml; the batch-count threshold defaults to 3.
@@ -300,5 +329,54 @@ impl Schema {
 
     pub fn zh(&self) -> bool {
         self.lang.as_deref() == Some("zh")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase_entry_accepts_a_bare_list() {
+        let entry: PhaseEntry = serde_yaml_ng::from_str("- a\n- b\n").unwrap();
+        // A list applies to every role and always comes whole.
+        assert_eq!(entry.resolve(None), vec!["a", "b"]);
+        assert_eq!(entry.resolve(Some("implementer")), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn phase_entry_role_map_runs_shared_commands_first() {
+        let entry: PhaseEntry =
+            serde_yaml_ng::from_str("_:\n  - shared\nimplementer:\n  - cargo test\n").unwrap();
+        // `_` alone when no role is given; shared commands precede the
+        // named role's when one is.
+        assert_eq!(entry.resolve(None), vec!["shared"]);
+        assert_eq!(
+            entry.resolve(Some("implementer")),
+            vec!["shared", "cargo test"]
+        );
+        assert_eq!(entry.resolve(Some("reviewer")), vec!["shared"]);
+    }
+
+    #[test]
+    fn phase_entry_role_map_without_shared_key() {
+        let entry: PhaseEntry = serde_yaml_ng::from_str("explorer:\n  - x\n").unwrap();
+        assert_eq!(entry.resolve(None), Vec::<&str>::new());
+        assert_eq!(entry.resolve(Some("explorer")), vec!["x"]);
+    }
+
+    /// `gates:`/`hooks:` take the four-phase map in either shape.
+    #[test]
+    fn schema_gates_and_hooks_take_phase_maps() {
+        let schema: Schema = serde_yaml_ng::from_str(
+            "types:\n  task:\n    dir: tasks\n    id: \"{seq:02}\"\ngates:\n  batch_start:\n    - \"true\"\n  role_done:\n    _: [\"shared\"]\n    implementer: [\"cargo test\"]\n",
+        )
+        .unwrap();
+        assert_eq!(schema.gates.len(), 2);
+        assert_eq!(
+            schema.gates["role_done"].resolve(Some("implementer")),
+            vec!["shared", "cargo test"]
+        );
+        assert!(schema.hooks.is_empty());
     }
 }

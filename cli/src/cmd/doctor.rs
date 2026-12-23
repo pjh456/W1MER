@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::assets;
 use crate::cmd::series::{doc_cell_status, review_doc_for, review_state_for, walk};
 use crate::frontmatter;
-use crate::schema::Schema;
+use crate::schema::{PhaseEntry, Schema};
 use crate::tasks;
 use crate::util::PLANNING_DIR;
 use crate::wstore;
@@ -747,18 +747,46 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
 
     // 9. Batch hooks: informational listing of the configured boundary
     // commands. A project without hooks says nothing.
-    if !schema.hooks.batch_start.is_empty() || !schema.hooks.batch_end.is_empty() {
-        let mut parts = Vec::new();
-        if !schema.hooks.batch_start.is_empty() {
-            parts.push(format!(
-                "batch_start: {}",
-                schema.hooks.batch_start.join("; ")
-            ));
-        }
-        if !schema.hooks.batch_end.is_empty() {
-            parts.push(format!("batch_end: {}", schema.hooks.batch_end.join("; ")));
-        }
+    let hook_cmds = |phase: &str| -> Option<Vec<String>> {
+        schema.hooks.get(phase).map(|e| match e {
+            PhaseEntry::List(v) => v.clone(),
+            // Map order sorts `_` before the named roles.
+            PhaseEntry::ByRole(m) => m.values().flatten().cloned().collect(),
+        })
+    };
+    let mut parts = Vec::new();
+    if let Some(cmds) = hook_cmds("batch_start").filter(|c| !c.is_empty()) {
+        parts.push(format!("batch_start: {}", cmds.join("; ")));
+    }
+    if let Some(cmds) = hook_cmds("batch_end").filter(|c| !c.is_empty()) {
+        parts.push(format!("batch_end: {}", cmds.join("; ")));
+    }
+    if !parts.is_empty() {
         report.info(format!("batch hooks ({})", parts.join(", ")));
+    }
+
+    // 10. Phase tables: an unknown phase key or role key never runs, so it
+    // is a typo worth surfacing.
+    const KNOWN_ROLES: [&str; 5] = ["reviewer", "implementer", "explorer", "fixer", "mapper"];
+    for (name, table) in [("gates", &schema.gates), ("hooks", &schema.hooks)] {
+        for (phase, entry) in table {
+            if !crate::schema::PHASES.contains(&phase.as_str()) {
+                report.warn(format!(
+                    "{name}: unknown phase '{phase}' (use {})",
+                    crate::schema::PHASES.join(", ")
+                ));
+            }
+            if let PhaseEntry::ByRole(map) = entry {
+                for role in map.keys() {
+                    if role != "_" && !KNOWN_ROLES.contains(&role.as_str()) {
+                        report.warn(format!(
+                            "{name}.{phase}: unknown role '{role}' (known: {})",
+                            KNOWN_ROLES.join(", ")
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     Ok(report)
@@ -855,6 +883,43 @@ mod tests {
                 .warns
                 .iter()
                 .any(|w| w.contains("detail: directory detail/ missing")),
+            "{:?}",
+            report.warns
+        );
+    }
+
+    /// Unknown phase/role keys in the gates/hooks tables never run, so they
+    /// are typos doctor must warn about.
+    #[test]
+    fn doctor_warns_on_unknown_phase_and_role_keys() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let schema_path = cwd.join(PLANNING_DIR).join("schema.yaml");
+        let mut text = std::fs::read_to_string(&schema_path).unwrap();
+        text.push_str(
+            "\ngates:\n  batch_starts: [\"true\"]\n  role_done:\n    implmenter: [\"true\"]\nhooks:\n  role_done:\n    mapper: [\"true\"]\n",
+        );
+        std::fs::write(&schema_path, text).unwrap();
+        let report = scan(cwd, &Schema::load(cwd).unwrap(), false).unwrap();
+        assert!(
+            report
+                .warns
+                .iter()
+                .any(|w| w.contains("gates: unknown phase 'batch_starts'")),
+            "{:?}",
+            report.warns
+        );
+        assert!(
+            report
+                .warns
+                .iter()
+                .any(|w| w.contains("gates.role_done: unknown role 'implmenter'")),
+            "{:?}",
+            report.warns
+        );
+        // Known phases and roles (including `_`) stay silent.
+        assert!(
+            !report.warns.iter().any(|w| w.contains("hooks.role_done")),
             "{:?}",
             report.warns
         );
