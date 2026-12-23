@@ -551,7 +551,7 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                         Some(entry) => {
                             if entry.end.is_none() && !entry.not_done_roles().is_empty() {
                                 report.warn(format!(
-                                    "current batch {cur} is missing roles: {}",
+                                    "current batch {cur} has roles not done: {}",
                                     entry.not_done_roles().join(", ")
                                 ));
                             }
@@ -578,12 +578,13 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                         zombies.join(", ")
                     ));
                 }
-                // Zombie roles: joined but never marked done, in open and
-                // closed batches alike — a closed batch lists the roles it
-                // closed without finishing.
+                // Zombie roles: closed batches whose roles never finished.
+                // Open batches are the current-batch check's business — a
+                // WORKING role mid-batch is normal, not a zombie.
                 let zombie_roles: Vec<String> = st
                     .tasks
                     .iter()
+                    .filter(|(_, e)| e.end.is_some())
                     .flat_map(|(id, e)| {
                         e.roles
                             .iter()
@@ -907,8 +908,9 @@ mod tests {
         );
     }
 
-    /// Zombie roles: a joined-but-not-done role warns, in the open batch and
-    /// in closed batches alike; a done role and a never-joined role stay quiet.
+    /// Zombie roles: a closed batch whose role never finished warns; the open
+    /// current batch is the current-batch check's business, a done role and a
+    /// never-joined role stay quiet.
     #[test]
     fn doctor_warns_on_zombie_roles() {
         let tmp = scaffold();
@@ -944,7 +946,7 @@ mod tests {
             report
                 .warns
                 .iter()
-                .any(|w| w.contains("current batch 01 is missing roles: reviewer, explorer")),
+                .any(|w| w.contains("current batch 01 has roles not done: reviewer, explorer")),
             "{:?}",
             report.warns
         );
@@ -952,7 +954,7 @@ mod tests {
             report
                 .warns
                 .iter()
-                .any(|w| w.contains("zombie roles (joined, never done): 01:reviewer, 02:fixer")),
+                .any(|w| w.contains("zombie roles (joined, never done): 02:fixer")),
             "{:?}",
             report.warns
         );
