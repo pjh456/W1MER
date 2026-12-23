@@ -210,13 +210,13 @@ code only** — never working-tree half-done work.
 
 - **Session tools**: the w1mer MCP server exposes the archive as seven tools —
   `brief` (status card), `task` (list/show/new/set/defer), `batch`
-  (start/end/ensure/role-join/status), `docs` (new/adopt/retitle), `graph`
+  (start/end/ensure/role-join/role-done/status), `docs` (new/adopt/retitle), `graph`
   (orphans/task), `snapshot`, `commits`. Use them for every in-session archive
   operation; the shell CLI stays for shell-only work (`w1mer cargo`,
   `w1mer delta`, git).
 - **Startup ritual** (before anything else; use the task id the orchestrator
   gives you): call the MCP tool `batch` with action `ensure` (no-op if the
-  orchestrator already ran batch-start; does it on its behalf if compacted),
+  orchestrator already ran batch start; does it on its behalf if compacted),
   then with action `role-join` to record your liveness for the batch
   completeness gate.
 - **Orient first (context budget)**: read `.w1mer/codebase/INDEX.md`; if the
@@ -241,7 +241,7 @@ code only** — never working-tree half-done work.
   the working tree.
 - **Read-only against the working tree**: write only your archive documents
   (review doc + architecture-impact note) — never the working tree.
-- **Test the committed build**: `batch-start` copies the artifacts declared
+- **Test the committed build**: `batch start` copies the artifacts declared
   in `.w1mer/artifact_registry.yaml` for you (default dir
   `/tmp/w1mer-artifacts`); run the test binaries there directly.
 - **Read source at the commit**: MCP tool `snapshot` with `task=<task>`
@@ -290,6 +290,10 @@ code only** — never working-tree half-done work.
     packs it into the cold archive.
 - Pre-existing problems (not caused by this task): report to the orchestrator
   only, never write them into archive documents.
+- **Exit ritual** (the last step before returning): `w1mer role done <task>
+  reviewer` (MCP: tool `batch`, action `role-done`) runs the `role_done`
+  exit checklist — any failure means fix the problem and run it again; only
+  a passing checklist ends your batch. Idempotent: a repeat is a no-op.
 
 - Report a compressed conclusion only: changed-file list (one line each),
   verification result, commit hash + message, and leftover risks. The

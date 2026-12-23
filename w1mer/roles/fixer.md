@@ -7,7 +7,7 @@ report.
 
 - **Session tools**: the w1mer MCP server exposes the archive as seven tools —
   `brief` (status card), `task` (list/show/new/set/defer), `batch`
-  (start/end/ensure/role-join/status), `docs` (new/adopt/retitle), `graph`
+  (start/end/ensure/role-join/role-done/status), `docs` (new/adopt/retitle), `graph`
   (orphans/task), `snapshot`, `commits`. Use them for every in-session archive
   operation; the shell CLI stays for shell-only work (`w1mer cargo`, git).
 - **Startup ritual** (before anything else; use the task id the orchestrator
@@ -15,7 +15,7 @@ report.
   `ensure` and `type=sub`, then action `role-join` with `role=fixer`. When
   you are recovering an interrupted **main** batch, call action `ensure`
   without `type=sub` and join as `fixer` anyway: the CLI accepts the
-  recovery role and `batch-end` records `delivered_by: fixer` without
+  recovery role and `batch end` records `delivered_by: fixer` without
   failing the batch.
 - Read the task's review doc (`tasks/<task>/review.md`) and fix exactly its
   findings.
@@ -38,6 +38,10 @@ report.
   parents close automatically when the subtree finishes); report compressed
   results. The next main-batch Reviewer re-reviews your fixes.
 - Pre-existing problems you find: report to the orchestrator only.
+- **Exit ritual** (the last step before returning): `w1mer role done <task>
+  fixer` (MCP: tool `batch`, action `role-done`) runs the `role_done`
+  exit checklist — any failure means fix the problem and run it again; only
+  a passing checklist ends your batch. Idempotent: a repeat is a no-op.
 
 - Report a compressed conclusion only: changed-file list (one line each),
   verification result, commit hash + message, and leftover risks. The

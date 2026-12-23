@@ -13,13 +13,13 @@ agent compiles or writes code while you work.
 
 - **Session tools**: the w1mer MCP server exposes the archive as seven tools —
   `brief` (status card), `task` (list/show/new/set/defer), `batch`
-  (start/end/ensure/role-join/status), `docs` (new/adopt/retitle), `graph`
+  (start/end/ensure/role-join/role-done/status), `docs` (new/adopt/retitle), `graph`
   (orphans/task), `snapshot`, `commits`. Use them for every in-session archive
   operation; the shell CLI stays for shell-only work (`w1mer cargo`,
   `w1mer delta`, git).
 - **Startup ritual** (before anything else; use the task id the orchestrator
   gives you): call the MCP tool `batch` with action `ensure` (no-op if the
-  orchestrator already ran batch-start; does it on its behalf if compacted),
+  orchestrator already ran batch start; does it on its behalf if compacted),
   then with action `role-join` to record your liveness for the batch
   completeness gate.
 - Read the plan document for your task first.
@@ -64,6 +64,10 @@ agent compiles or writes code while you work.
   byte-identical file as a rewrite.
 - Pre-existing problems you find: report to the orchestrator only, never into
   archive documents.
+- **Exit ritual** (the last step before returning): `w1mer role done <task>
+  implementer` (MCP: tool `batch`, action `role-done`) runs the `role_done`
+  exit checklist — any failure means fix the problem and run it again; only
+  a passing checklist ends your batch. Idempotent: a repeat is a no-op.
 
 - Report a compressed conclusion only: changed-file list (one line each),
   verification result, commit hash + message, and leftover risks. The
