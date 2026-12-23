@@ -2519,3 +2519,112 @@ fn doctor_missing_path_warning_includes_an_actionable_hint() {
 fn _assert_path_exists(p: PathBuf) {
     assert!(p.exists());
 }
+
+#[test]
+fn role_done_registers_completion_with_implicit_join() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    // No role-join first: forgetting the startup report must not block the
+    // exit report; the join is recorded implicitly.
+    let out = f.ok(&["role-done", "01", "implementer"]);
+    assert!(out.contains("role implementer done for 01"), "{out}");
+    let state: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    let role = &state["tasks"]["01"]["roles"]["implementer"];
+    assert_eq!(role["joined"], serde_json::json!(true));
+    assert!(role["at"].is_string(), "{role}");
+    assert_eq!(role["done"], serde_json::json!(true));
+    assert!(role["done_at"].is_string(), "{role}");
+    assert!(
+        f.w1mer_log().contains("role-done: 01 implementer"),
+        "{}",
+        f.w1mer_log()
+    );
+    // The completeness criterion reads done: status shows the role DONE.
+    let status = f.ok(&["status"]);
+    assert!(status.contains("DONE"), "{status}");
+}
+
+#[test]
+fn role_done_checklist_failure_blocks_done_and_reports_every_failure() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.schema_append(
+        r#"gates:
+  role_done:
+    implementer:
+      - "echo first check >> checks.txt"
+      - "exit 3"
+      - "echo third check >> checks.txt"
+      - "exit 7"
+"#,
+    );
+    let err = f.fail(&["role-done", "01", "implementer"]);
+    // Both failures are reported at once...
+    assert!(err.contains("exit 3"), "{err}");
+    assert!(err.contains("exit 7"), "{err}");
+    // ...and every checklist command ran despite the failures.
+    let checks = f.read("checks.txt");
+    assert!(checks.contains("first check"), "{checks}");
+    assert!(checks.contains("third check"), "{checks}");
+    // A failed checklist leaves the role not done.
+    let state: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    assert_eq!(
+        state["tasks"]["01"]["roles"]["implementer"]["done"],
+        serde_json::json!(false)
+    );
+}
+
+#[test]
+fn late_role_done_is_a_protocol_violation() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.ok(&["role-join", "01", "implementer"]);
+    f.write("work.txt", "done\n");
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "feat: work"]);
+    f.ok(&["batch-end", "01"]);
+    let err = f.fail(&["role-done", "01", "implementer"]);
+    assert!(err.contains("late done is a protocol violation"), "{err}");
+}
+
+#[test]
+fn role_start_gate_failure_blocks_the_join() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.schema_append(
+        r#"gates:
+  role_start:
+    implementer: ["exit 1"]
+"#,
+    );
+    let err = f.fail(&["role-join", "01", "implementer"]);
+    assert!(err.contains("gate failed"), "{err}");
+    let state: serde_json::Value = serde_json::from_str(&f.read(".w1mer/STATE.json")).unwrap();
+    assert_eq!(
+        state["tasks"]["01"]["roles"]["implementer"]["joined"],
+        serde_json::json!(false)
+    );
+}
+
+#[test]
+fn role_done_noop_short_circuits_before_the_checklist() {
+    let f = Fixture::new();
+    f.ok(&["new", "task", "--section", "perf", "--title", "任务"]);
+    f.ok(&["batch-start", "01"]);
+    f.schema_append(
+        r#"gates:
+  role_done:
+    implementer: ["echo run >> checklist_runs.txt"]
+"#,
+    );
+    f.ok(&["role-done", "01", "implementer"]);
+    assert_eq!(f.read("checklist_runs.txt").trim(), "run");
+    let out = f.ok(&["role-done", "01", "implementer"]);
+    assert!(out.contains("already done for 01 (no-op)"), "{out}");
+    // The second call short-circuited before the gate: it did not re-run.
+    assert_eq!(f.read("checklist_runs.txt").trim(), "run");
+}

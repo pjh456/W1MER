@@ -104,6 +104,14 @@ enum Cmd {
     /// Record a role as launched (sub-agent startup)
     #[command(name = "role-join")]
     RoleJoin { task: String, role: String },
+    /// Record a role as done (sub-agent exit) and run its exit checklist
+    #[command(name = "role-done")]
+    RoleDone {
+        task: String,
+        role: String,
+        #[arg(long)]
+        skip_gates: bool,
+    },
     /// Show the current batch state and completeness
     Status {
         #[arg(long)]
@@ -524,6 +532,11 @@ fn real_main() -> Result<i32> {
             },
         )?,
         Cmd::RoleJoin { task, role } => cmd::batch_cmds::run_role_join(&cwd, task, role)?,
+        Cmd::RoleDone {
+            task,
+            role,
+            skip_gates,
+        } => cmd::batch_cmds::run_role_done(&cwd, task, role, *skip_gates)?,
         Cmd::Status { json } => cmd::batch_cmds::run_status(&cwd, *json)?,
         Cmd::Next { json } => cmd::scheduler::run_next(&cwd, &schema, *json)?,
         Cmd::Brief => cmd::brief::run_brief(&cwd, &schema)?,

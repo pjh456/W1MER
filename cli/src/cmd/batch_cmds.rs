@@ -1,5 +1,5 @@
 //! Batch lifecycle: `batch-start`, `batch-end`, `ensure`, `role-join`,
-//! `status`, `show`, `commits`, and the `next` scheduling helper.
+//! `role-done`, `status`, `show`, `commits`, and the `next` scheduling helper.
 //!
 //! The ledger lives in `.w1mer/STATE.json` (CLI-maintained), never in the
 //! orchestrator's memory. That is what keeps the protocol intact when the
@@ -42,11 +42,13 @@ fn report_dirty(files: &[String]) -> String {
 }
 
 /// One lifecycle phase run: `Gate` commands verify the boundary (any
-/// failure stops it), `Hook` commands are best-effort follow-up actions
-/// (failures warn and the boundary continues).
+/// failure stops it), `GateAll` verifies with the same authority but runs
+/// every command and reports all failures at once, `Hook` commands are
+/// best-effort follow-up actions (failures warn and the boundary continues).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhaseMode {
     Gate,
+    GateAll,
     Hook,
 }
 
@@ -54,7 +56,7 @@ impl PhaseMode {
     /// The one-line-per-command stdout prefix of the mode.
     fn label(&self) -> &'static str {
         match self {
-            PhaseMode::Gate => "gate",
+            PhaseMode::Gate | PhaseMode::GateAll => "gate",
             PhaseMode::Hook => "hook",
         }
     }
@@ -66,8 +68,9 @@ impl PhaseMode {
 /// `W1MER_ROLE` (role phases only), `W1MER_TASK_DIR` and `W1MER_BASE` in
 /// its environment. Command output is captured: one line per command is
 /// printed, and a failing command additionally prints its output tail.
-/// Gates bail on the first failure; hooks warn per failure, run everything
-/// and always succeed. An empty phase passes silently.
+/// Gates bail on the first failure; GateAll runs everything and bails once
+/// with all failures; hooks warn per failure, run everything and always
+/// succeed. An empty phase passes silently.
 pub fn run_phase(
     cwd: &Path,
     phase: &str,
@@ -86,7 +89,7 @@ pub fn run_phase(
         Err(e) => return Err(e),
     };
     let table = match mode {
-        PhaseMode::Gate => &schema.gates,
+        PhaseMode::Gate | PhaseMode::GateAll => &schema.gates,
         PhaseMode::Hook => &schema.hooks,
     };
     let commands: Vec<String> = table
@@ -102,6 +105,9 @@ pub fn run_phase(
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let base = base.unwrap_or("");
+    // GateAll collects every failure (command, exit code, output tail) and
+    // reports them together after the loop; Gate/Hook act per command.
+    let mut failures: Vec<(String, Option<i32>, Vec<String>)> = Vec::new();
     for cmd in &commands {
         println!("{}: {cmd}", mode.label());
         let mut c = if cfg!(windows) {
@@ -124,6 +130,9 @@ pub fn run_phase(
         match c.output() {
             Err(e) => match mode {
                 PhaseMode::Gate => bail!("cannot run gate '{cmd}': {e}"),
+                PhaseMode::GateAll => {
+                    failures.push((cmd.clone(), None, vec![format!("cannot run: {e}")]))
+                }
                 PhaseMode::Hook => eprintln!("warning: {phase} hook cannot run: {cmd}: {e}"),
             },
             Ok(out) if out.status.success() => {}
@@ -136,6 +145,7 @@ pub fn run_phase(
                         print_tail(&tail);
                         bail!("gate failed: {cmd} (exit {code})");
                     }
+                    PhaseMode::GateAll => failures.push((cmd.clone(), Some(code), tail)),
                     PhaseMode::Hook => {
                         eprintln!("warning: {phase} hook failed (exit {code}): {cmd}");
                         print_tail(&tail);
@@ -143,6 +153,23 @@ pub fn run_phase(
                 }
             }
         }
+    }
+    if !failures.is_empty() {
+        for (cmd, code, tail) in &failures {
+            match code {
+                Some(code) => eprintln!("gate failed: {cmd} (exit {code})"),
+                None => eprintln!("gate failed: {cmd}"),
+            }
+            print_tail(tail);
+        }
+        let list: Vec<String> = failures
+            .iter()
+            .map(|(cmd, code, _)| match code {
+                Some(code) => format!("{cmd} (exit {code})"),
+                None => format!("{cmd} (cannot run)"),
+            })
+            .collect();
+        bail!("gate failed: {}", list.join("; "));
     }
     Ok(())
 }
@@ -458,20 +485,49 @@ fn state_signature(cwd: &Path) -> Option<String> {
 }
 
 pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
+    // Validate under the lock and read the base for the gate env, then let
+    // the lock go: the role_start script may run for minutes, and holding
+    // the ledger lock would freeze every other batch command.
+    let base = {
+        let _guard = state::lock(cwd)?;
+        let st = state::load(cwd)?;
+        let Some(entry) = st.tasks.get(task) else {
+            bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+        };
+        let expected = entry.kind.expected_roles();
+        let recovery = entry.kind == BatchType::Main && role == "fixer";
+        if !expected.contains(&role) && !recovery {
+            bail!(
+                "role '{role}' not expected for {} batch (expected: {})",
+                entry.kind.as_str(),
+                expected.join(", ")
+            );
+        }
+        if entry.end.is_some() {
+            bail!("task {task} already closed (end set); late join is a protocol violation");
+        }
+        if entry.roles.get(role).map(|i| i.joined).unwrap_or(false) {
+            println!("role {role} already joined for {task} (no-op)");
+            return Ok(());
+        }
+        entry.base.clone()
+    };
+    run_phase(
+        cwd,
+        "role_start",
+        Some(role),
+        PhaseMode::Gate,
+        Some(task),
+        base.as_deref(),
+    )?;
+    // Re-take the lock and re-validate: the gate may have taken minutes, and
+    // meanwhile the task could be closed or the role joined by a concurrent
+    // startup.
     let _guard = state::lock(cwd)?;
     let mut st = state::load(cwd)?;
     let Some(entry) = st.tasks.get_mut(task) else {
         bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
     };
-    let expected = entry.kind.expected_roles();
-    let recovery = entry.kind == BatchType::Main && role == "fixer";
-    if !expected.contains(&role) && !recovery {
-        bail!(
-            "role '{role}' not expected for {} batch (expected: {})",
-            entry.kind.as_str(),
-            expected.join(", ")
-        );
-    }
     if entry.end.is_some() {
         bail!("task {task} already closed (end set); late join is a protocol violation");
     }
@@ -488,6 +544,95 @@ pub fn run_role_join(cwd: &Path, task: &str, role: &str) -> Result<()> {
     state::save_locked(cwd, &mut st)?;
     println!("role {role} joined for {task}");
     wstore::commit_paths(cwd, &format!("role-join: {task} {role}"), &["STATE.json"]);
+    drop(_guard);
+    // The hook runs after the join is committed: best-effort follow-up,
+    // never blocks, and outside the lock like every other script.
+    run_phase(
+        cwd,
+        "role_start",
+        Some(role),
+        PhaseMode::Hook,
+        Some(task),
+        base.as_deref(),
+    )?;
+    Ok(())
+}
+
+pub fn run_role_done(cwd: &Path, task: &str, role: &str, skip_gates: bool) -> Result<()> {
+    // Validate under the lock and read the base for the gate env, then let
+    // the lock go: the exit checklist may run for minutes.
+    let base = {
+        let _guard = state::lock(cwd)?;
+        let st = state::load(cwd)?;
+        let Some(entry) = st.tasks.get(task) else {
+            bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+        };
+        if entry.end.is_some() {
+            bail!("task {task} already closed (end set); late done is a protocol violation");
+        }
+        let expected = entry.kind.expected_roles();
+        let recovery = entry.kind == BatchType::Main && role == "fixer";
+        if !expected.contains(&role) && !recovery {
+            bail!(
+                "role '{role}' not expected for {} batch (expected: {})",
+                entry.kind.as_str(),
+                expected.join(", ")
+            );
+        }
+        if entry.roles.get(role).map(|i| i.done).unwrap_or(false) {
+            println!("role {role} already done for {task} (no-op)");
+            return Ok(());
+        }
+        entry.base.clone()
+    };
+    if !skip_gates {
+        // The exit checklist runs every command and reports all failures at
+        // once: the role wants the full picture, not just the first failure.
+        run_phase(
+            cwd,
+            "role_done",
+            Some(role),
+            PhaseMode::GateAll,
+            Some(task),
+            base.as_deref(),
+        )?;
+    }
+    // Re-take the lock and re-validate: the task may have been closed while
+    // the checklist ran.
+    let _guard = state::lock(cwd)?;
+    let mut st = state::load(cwd)?;
+    let Some(entry) = st.tasks.get_mut(task) else {
+        bail!("task {task} not in STATE.json (run 'batch-start' or 'ensure' first)");
+    };
+    if entry.end.is_some() {
+        bail!("task {task} already closed (end set); late done is a protocol violation");
+    }
+    let info = entry
+        .roles
+        .entry(role.to_string())
+        .or_insert_with(RoleInfo::default);
+    // Implicit join: forgetting the startup report must not block the exit
+    // report.
+    if !info.joined {
+        info.joined = true;
+        info.at = Some(now_iso());
+    }
+    info.done = true;
+    info.done_at = Some(now_iso());
+    state::save_locked(cwd, &mut st)?;
+    println!("role {role} done for {task}");
+    wstore::commit_paths(cwd, &format!("role-done: {task} {role}"), &["STATE.json"]);
+    drop(_guard);
+    // The hook runs after the done is committed: best-effort follow-up,
+    // never blocks, and outside the lock like every other script.
+    run_phase(
+        cwd,
+        "role_done",
+        Some(role),
+        PhaseMode::Hook,
+        Some(task),
+        base.as_deref(),
+    )?;
     Ok(())
 }
 
@@ -653,6 +798,136 @@ hooks:
         assert_eq!(
             env.trim(),
             format!("implementer:role_done:abc123:{}", task_dir.display())
+        );
+    }
+
+    #[test]
+    fn gate_all_runs_every_command_then_reports_all_failures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().to_path_buf();
+        std::fs::create_dir_all(cwd.join(".w1mer")).unwrap();
+        std::fs::write(
+            cwd.join(".w1mer/schema.yaml"),
+            r#"types:
+  task:
+    dir: tasks
+    id: "{seq:02}"
+gates:
+  role_done:
+    - "touch ran1.txt"
+    - "touch ran2.txt; exit 3"
+    - "touch ran3.txt"
+    - "touch ran4.txt; exit 7"
+"#,
+        )
+        .unwrap();
+        let err = run_phase(
+            &cwd,
+            "role_done",
+            Some("fixer"),
+            PhaseMode::GateAll,
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        // Both failures appear in the error, and every command ran: the
+        // markers prove it.
+        assert!(err.contains("exit 3"), "{err}");
+        assert!(err.contains("exit 7"), "{err}");
+        for marker in ["ran1.txt", "ran2.txt", "ran3.txt", "ran4.txt"] {
+            assert!(cwd.join(marker).is_file(), "{marker} never ran");
+        }
+    }
+
+    /// A minimal project whose ledger carries one open main batch with the
+    /// given role map; the `role_done` gate appends to `marker.txt`, the
+    /// hook to `hook_marker.txt`.
+    fn ledger_project(roles: serde_json::Value) -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().to_path_buf();
+        std::fs::create_dir_all(cwd.join(".w1mer/tasks/01")).unwrap();
+        std::fs::write(
+            cwd.join(".w1mer/schema.yaml"),
+            r#"types:
+  task:
+    dir: tasks
+    id: "{seq:02}"
+gates:
+  role_done:
+    implementer: ["echo gate >> marker.txt"]
+hooks:
+  role_done:
+    implementer: ["echo hook >> hook_marker.txt"]
+"#,
+        )
+        .unwrap();
+        let st = serde_json::json!({
+            "updated": null,
+            "current": "01",
+            "tasks": {
+                "01": {
+                    "type": "main",
+                    "base": "abc1234",
+                    "roles": roles
+                }
+            }
+        });
+        std::fs::write(
+            cwd.join(".w1mer/STATE.json"),
+            serde_json::to_string_pretty(&st).unwrap() + "\n",
+        )
+        .unwrap();
+        (tmp, cwd)
+    }
+
+    #[test]
+    fn role_done_records_done_and_runs_checklist_and_hook() {
+        let (_tmp, cwd) = ledger_project(serde_json::json!({
+            "implementer": {"joined": true, "at": "t0"}
+        }));
+        run_role_done(&cwd, "01", "implementer", false).unwrap();
+        let st: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(cwd.join(".w1mer/STATE.json")).unwrap())
+                .unwrap();
+        let role = &st["tasks"]["01"]["roles"]["implementer"];
+        assert_eq!(role["joined"], serde_json::json!(true));
+        assert_eq!(role["done"], serde_json::json!(true));
+        assert!(role["done_at"].is_string(), "{role}");
+        // The checklist and the hook both ran.
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("marker.txt"))
+                .unwrap()
+                .trim(),
+            "gate"
+        );
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("hook_marker.txt"))
+                .unwrap()
+                .trim(),
+            "hook"
+        );
+    }
+
+    #[test]
+    fn role_done_noop_short_circuits_before_the_checklist() {
+        let (_tmp, cwd) = ledger_project(serde_json::json!({
+            "implementer": {"joined": true, "at": "t0"}
+        }));
+        run_role_done(&cwd, "01", "implementer", false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("marker.txt"))
+                .unwrap()
+                .trim(),
+            "gate"
+        );
+        // The second call short-circuits: the checklist runs only once.
+        run_role_done(&cwd, "01", "implementer", false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("marker.txt"))
+                .unwrap()
+                .trim(),
+            "gate"
         );
     }
 }
