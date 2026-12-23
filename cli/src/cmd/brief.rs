@@ -48,14 +48,25 @@ fn batch_section(cwd: &Path, lines: &mut Vec<String>) -> Result<()> {
         entry.base.as_deref().unwrap_or("-"),
         entry.end.as_deref().unwrap_or("-"),
     ));
+    // Compact three-state view: done / working / MISSING (the existing case
+    // style: active states lowercase, the never-joined state shouting).
     let roles: Vec<String> = entry
         .kind
         .expected_roles()
         .iter()
-        .map(|r| format!("{r}={}", if entry.joined(r) { "ok" } else { "MISSING" }))
+        .map(|r| {
+            let state = if entry.done(r) {
+                "done"
+            } else if entry.joined(r) {
+                "working"
+            } else {
+                "MISSING"
+            };
+            format!("{r}={state}")
+        })
         .collect();
     lines.push(format!("roles: {}", roles.join(" ")));
-    let missing = entry.missing_roles();
+    let missing = entry.not_done_roles();
     let status = if entry.end.is_none() {
         "IN PROGRESS"
     } else if missing.is_empty() {

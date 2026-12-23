@@ -72,6 +72,7 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
                     "batch_type": entry.kind.as_str(),
                     "base": entry.base,
                     "missing_roles": entry.missing_roles(),
+                    "not_done_roles": entry.not_done_roles(),
                     "notes": notes,
                 });
                 if json {
@@ -85,6 +86,14 @@ pub fn run_next(cwd: &Path, schema: &Schema, json: bool) -> Result<()> {
                             "-".to_string()
                         } else {
                             entry.missing_roles().join(", ")
+                        }
+                    );
+                    println!(
+                        "not done roles: {}",
+                        if entry.not_done_roles().is_empty() {
+                            "-".to_string()
+                        } else {
+                            entry.not_done_roles().join(", ")
                         }
                     );
                     println!("Finish or recover this batch before starting a new one.");

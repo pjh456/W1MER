@@ -511,10 +511,12 @@ pub fn run_status(cwd: &Path, json: bool) -> Result<()> {
     println!("  end:  {}", entry.end.as_deref().unwrap_or("-"));
     for r in expected {
         let info = entry.roles.get(*r);
-        let mark = if info.map(|i| i.joined).unwrap_or(false) {
-            "ok     "
-        } else {
-            "MISSING"
+        // Three-state visibility: DONE (finished), WORKING (joined, not
+        // done), MISSING (never joined).
+        let mark = match info {
+            Some(i) if i.done => "DONE   ",
+            Some(i) if i.joined => "WORKING",
+            _ => "MISSING",
         };
         println!(
             "  role {:<12} {}  {}",
@@ -540,7 +542,7 @@ pub fn run_status(cwd: &Path, json: bool) -> Result<()> {
             .unwrap_or_default();
         println!("  delivered_by: {d}{missing}");
     }
-    let missing = entry.missing_roles();
+    let missing = entry.not_done_roles();
     if entry.end.is_none() {
         println!("  status: IN PROGRESS (end not set)");
     } else if !missing.is_empty() {
@@ -565,6 +567,7 @@ fn status_json(st: &State) -> serde_json::Value {
         "base": entry.and_then(|e| e.base.clone()),
         "end": entry.and_then(|e| e.end.clone()),
         "missing_roles": entry.map(|e| e.missing_roles()).unwrap_or_default(),
+        "not_done_roles": entry.map(|e| e.not_done_roles()).unwrap_or_default(),
         "delivered_by": entry.and_then(|e| e.delivered_by.clone()),
         "roles": entry.map(|e| e.roles.clone()).unwrap_or_default(),
         "in_progress": entry.map(|e| e.end.is_none()).unwrap_or(false),

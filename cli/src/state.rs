@@ -71,6 +71,12 @@ pub struct RoleInfo {
     pub joined: bool,
     #[serde(default)]
     pub at: Option<String>,
+    /// Strict completion: a legacy ledger without the field counts as not
+    /// done; `joined` is never a fallback for it.
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub done_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,6 +139,22 @@ impl TaskEntry {
 
     pub fn joined(&self, role: &str) -> bool {
         self.roles.get(role).map(|i| i.joined).unwrap_or(false)
+    }
+
+    /// Whether the role finished its work. Strict: `joined` alone is not done.
+    pub fn done(&self, role: &str) -> bool {
+        self.roles.get(role).map(|i| i.done).unwrap_or(false)
+    }
+
+    /// Expected roles that have not finished: the completeness criterion.
+    /// A role that joined but never marked done still counts as not done.
+    pub fn not_done_roles(&self) -> Vec<String> {
+        self.kind
+            .expected_roles()
+            .iter()
+            .filter(|r| !self.done(r))
+            .map(|r| (*r).to_string())
+            .collect()
     }
 
     /// Record how a main batch actually finished. Returns a warning, never blocks.
@@ -341,6 +363,30 @@ mod tests {
         let out = serde_json::to_string(&st).unwrap();
         assert!(out.contains("future_field"));
         assert!(out.contains("\"type\":\"sub\""));
+    }
+
+    /// The strict done criterion: a legacy ledger without `done` counts as
+    /// not done (no `joined` fallback), and the field survives a JSON
+    /// roundtrip with its three-state view.
+    #[test]
+    fn role_done_roundtrip_and_three_state() {
+        let text = r#"{"version":1,"tasks":{"05":{"type":"main","roles":{"reviewer":{"joined":true,"at":"x"},"implementer":{"joined":true,"at":"y","done":true,"done_at":"z"},"explorer":{}}}}}"#;
+        let st: State = serde_json::from_str(text).unwrap();
+        let entry = &st.tasks["05"];
+        // A legacy role without the field: joined is never a done fallback.
+        assert!(!entry.done("reviewer"));
+        assert!(entry.done("implementer"));
+        // Three-state view: reviewer working, implementer done, explorer missing.
+        assert_eq!(
+            entry.not_done_roles(),
+            vec!["reviewer".to_string(), "explorer".to_string()]
+        );
+        let out = serde_json::to_string(entry).unwrap();
+        assert!(out.contains("\"done\":true"), "{out}");
+        assert!(out.contains("\"done_at\":\"z\""), "{out}");
+        let back: TaskEntry = serde_json::from_str(&out).unwrap();
+        assert!(back.done("implementer"));
+        assert_eq!(back.roles["implementer"].done_at.as_deref(), Some("z"));
     }
 
     #[test]

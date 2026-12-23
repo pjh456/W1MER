@@ -549,10 +549,10 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                     match st.tasks.get(cur) {
                         None => report.error(format!("STATE.json: current={cur} has no record")),
                         Some(entry) => {
-                            if entry.end.is_none() && !entry.missing_roles().is_empty() {
+                            if entry.end.is_none() && !entry.not_done_roles().is_empty() {
                                 report.warn(format!(
                                     "current batch {cur} is missing roles: {}",
-                                    entry.missing_roles().join(", ")
+                                    entry.not_done_roles().join(", ")
                                 ));
                             }
                             if entry.delivered_by.as_deref() == Some("incomplete") {
@@ -576,6 +576,25 @@ fn scan(cwd: &Path, schema: &Schema, verbose: bool) -> Result<Report> {
                         zombies.len(),
                         if zombies.len() == 1 { "y" } else { "ies" },
                         zombies.join(", ")
+                    ));
+                }
+                // Zombie roles: joined but never marked done, in open and
+                // closed batches alike — a closed batch lists the roles it
+                // closed without finishing.
+                let zombie_roles: Vec<String> = st
+                    .tasks
+                    .iter()
+                    .flat_map(|(id, e)| {
+                        e.roles
+                            .iter()
+                            .filter(|(_, i)| i.joined && !i.done)
+                            .map(move |(r, _)| format!("{id}:{r}"))
+                    })
+                    .collect();
+                if !zombie_roles.is_empty() {
+                    report.warn(format!(
+                        "zombie roles (joined, never done): {}",
+                        zombie_roles.join(", ")
                     ));
                 }
                 if verbose && st.tasks.len() > 200 {
@@ -883,6 +902,57 @@ mod tests {
                 .warns
                 .iter()
                 .any(|w| w.contains("detail: directory detail/ missing")),
+            "{:?}",
+            report.warns
+        );
+    }
+
+    /// Zombie roles: a joined-but-not-done role warns, in the open batch and
+    /// in closed batches alike; a done role and a never-joined role stay quiet.
+    #[test]
+    fn doctor_warns_on_zombie_roles() {
+        let tmp = scaffold();
+        let cwd = tmp.path();
+        let state = serde_json::json!({
+            "version": 1,
+            "current": "01",
+            "tasks": {
+                "01": {
+                    "type": "main",
+                    "base": "aaa",
+                    "roles": {
+                        "reviewer": {"joined": true, "at": "x"},
+                        "implementer": {"joined": true, "at": "y", "done": true, "done_at": "z"},
+                        "explorer": {}
+                    }
+                },
+                "02": {
+                    "type": "sub",
+                    "base": "aaa",
+                    "end": "bbb",
+                    "roles": {"fixer": {"joined": true, "at": "w"}}
+                }
+            }
+        });
+        std::fs::write(
+            cwd.join(PLANNING_DIR).join("STATE.json"),
+            serde_json::to_string_pretty(&state).unwrap(),
+        )
+        .unwrap();
+        let report = scan(cwd, &Schema::load(cwd).unwrap(), false).unwrap();
+        assert!(
+            report
+                .warns
+                .iter()
+                .any(|w| w.contains("current batch 01 is missing roles: reviewer, explorer")),
+            "{:?}",
+            report.warns
+        );
+        assert!(
+            report
+                .warns
+                .iter()
+                .any(|w| w.contains("zombie roles (joined, never done): 01:reviewer, 02:fixer")),
             "{:?}",
             report.warns
         );

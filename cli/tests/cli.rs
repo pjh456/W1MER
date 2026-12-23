@@ -130,6 +130,16 @@ impl Fixture {
         assert!(text.contains(from), "schema has no {from:?}");
         std::fs::write(p, text.replace(from, to)).unwrap();
     }
+
+    /// Mark a ledger role done directly (the `role done` command lands in a
+    /// later batch; tests set the field the completeness gate reads).
+    fn mark_done(&self, task: &str, role: &str) {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&self.read(".w1mer/STATE.json")).unwrap();
+        v["tasks"][task]["roles"][role]["done"] = serde_json::json!(true);
+        let text = serde_json::to_string_pretty(&v).unwrap() + "\n";
+        self.write(".w1mer/STATE.json", &text);
+    }
 }
 
 fn full_batch(f: &Fixture, task: &str, kind: &str) {
@@ -342,7 +352,7 @@ fn brief_is_a_self_contained_status_card() {
     assert!(out.contains("perf: 6"), "{out}");
     assert!(out.contains("bug: 6"), "{out}");
     assert!(out.contains("total: 12"), "{out}");
-    assert!(out.contains("roles: reviewer=ok"), "{out}");
+    assert!(out.contains("roles: reviewer=working"), "{out}");
     // Oldest 10 are listed (01..=10); 11 and 12 sink.
     assert!(out.contains("  10 "), "{out}");
     assert!(!out.contains("\n  11 "), "{out}");
@@ -573,6 +583,7 @@ fn empty_incomplete_main_batch_can_restart() {
     // A normal retry gathers all roles and closes complete.
     for role in ["reviewer", "implementer", "explorer"] {
         f.ok(&["role-join", "01", role]);
+        f.mark_done("01", role);
     }
     f.write("work.txt", "done\n");
     f.git(&["add", "-A"]);
@@ -580,6 +591,7 @@ fn empty_incomplete_main_batch_can_restart() {
     f.ok(&["batch-end", "01"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("COMPLETE"), "{status}");
+    assert!(status.contains("DONE"), "{status}");
     assert!(!status.contains("delivered_by:"), "{status}");
 }
 
@@ -675,6 +687,7 @@ fn sub_batch_requires_a_fixer_only() {
     let err = f.fail(&["role-join", "01.1", "reviewer"]);
     assert!(err.contains("not expected"), "{err}");
     full_batch(&f, "01.1", "sub");
+    f.mark_done("01.1", "fixer");
     f.ok(&["batch-end", "01.1"]);
     let status = f.ok(&["status"]);
     assert!(status.contains("COMPLETE"), "{status}");
