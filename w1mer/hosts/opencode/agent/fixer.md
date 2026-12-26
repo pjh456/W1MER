@@ -26,9 +26,6 @@ permissions:
     resource: "git filter-branch*"
     effect: deny
   - action: shell
-    resource: "rm -rf *"
-    effect: deny
-  - action: shell
     resource: "sudo*"
     effect: deny
   - action: shell
@@ -44,9 +41,6 @@ permissions:
     resource: "cargo publish*"
     effect: deny
   - action: shell
-    resource: "cargo install*"
-    effect: deny
-  - action: shell
     resource: "*git push*"
     effect: deny
   - action: shell
@@ -60,9 +54,6 @@ permissions:
     effect: deny
   - action: shell
     resource: "*sudo *"
-    effect: deny
-  - action: shell
-    resource: "*rm -rf *"
     effect: deny
   - action: edit
     resource: ".git/**"
